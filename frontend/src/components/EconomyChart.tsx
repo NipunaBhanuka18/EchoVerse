@@ -1,8 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { SERIES } from "@/lib/theme";
-import type { MarketPoint, MarketState } from "@/lib/types";
+import { useTheme } from "@/hooks/useTheme";
+import type { MarketPoint, MarketState, TradeEvent } from "@/lib/types";
+
+/** Validated per theme (dataviz validator: dark on #12142a, light on #ffffff). */
+const SERIES = {
+  dark: { bread: "#338ced", gdp: "#e76624" },
+  light: { bread: "#257de0", gdp: "#f47230" },
+} as const;
+const AXIS = { fill: "var(--chart-axis)" } as const;
 
 const W = 360;
 const H = 120;
@@ -38,9 +45,9 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
 
   if (points.length < 2) {
     return (
-      <div className="rounded-xl bg-[#151a23] p-3 ring-1 ring-white/5">
-        <h4 className="text-xs font-semibold text-zinc-400">{title}</h4>
-        <p className="py-8 text-center text-xs text-zinc-500">Collecting data… (one point per game hour)</p>
+      <div className="rounded-2xl bg-surface-solid p-3 ring-1 ring-line">
+        <h4 className="text-xs font-semibold text-ink-2">{title}</h4>
+        <p className="py-8 text-center text-xs text-ink-3">Collecting data… (one point per game hour)</p>
       </div>
     );
   }
@@ -48,10 +55,10 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
   const hp = hover !== null ? points[hover] : null;
 
   return (
-    <div className="rounded-xl bg-[#151a23] p-3 ring-1 ring-white/5">
+    <div className="rounded-2xl bg-surface-solid p-3 ring-1 ring-line">
       <div className="mb-1 flex items-baseline justify-between">
-        <h4 className="text-xs font-semibold text-zinc-400">{title}</h4>
-        <span className="text-sm font-semibold tabular-nums text-zinc-100">{latest !== undefined && format(latest)}</span>
+        <h4 className="text-xs font-semibold text-ink-2">{title}</h4>
+        <span className="text-sm font-semibold tabular-nums text-ink">{latest !== undefined && format(latest)}</span>
       </div>
       <div className="relative">
         <svg
@@ -69,8 +76,8 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
         >
           {ticks.map((t, i) => (
             <g key={i}>
-              <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} stroke="rgba(255,255,255,0.06)" />
-              <text x={PAD.l - 6} y={y(t)} fill="#9c9c9c" fontSize="9" textAnchor="end" dominantBaseline="middle">
+              <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} style={{ stroke: "var(--chart-grid)" }} />
+              <text x={PAD.l - 6} y={y(t)} style={AXIS} fontSize="9" textAnchor="end" dominantBaseline="middle">
                 {format(t)}
               </text>
             </g>
@@ -82,10 +89,10 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
                 x2={W - PAD.r}
                 y1={y(reference.value)}
                 y2={y(reference.value)}
-                stroke="#9c9c9c"
+                style={{ stroke: "var(--chart-axis)" }}
                 strokeDasharray="3 3"
               />
-              <text x={PAD.l + 4} y={y(reference.value) - 4} fill="#9c9c9c" fontSize="9">
+              <text x={PAD.l + 4} y={y(reference.value) - 4} style={AXIS} fontSize="9">
                 {reference.label}
               </text>
             </g>
@@ -93,16 +100,16 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
           <path d={path} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           {hp && hover !== null ? (
             <g>
-              <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} stroke="rgba(255,255,255,0.25)" />
-              <circle cx={x(hover)} cy={y(vals[hover])} r={4} fill={color} stroke="#151a23" strokeWidth={2} />
+              <line x1={x(hover)} x2={x(hover)} y1={PAD.t} y2={H - PAD.b} style={{ stroke: "var(--chart-axis)" }} />
+              <circle cx={x(hover)} cy={y(vals[hover])} r={4} fill={color} style={{ stroke: "var(--surface-solid)" }} strokeWidth={2} />
             </g>
           ) : (
-            <circle cx={x(vals.length - 1)} cy={y(vals.at(-1)!)} r={4} fill={color} stroke="#151a23" strokeWidth={2} />
+            <circle cx={x(vals.length - 1)} cy={y(vals.at(-1)!)} r={4} fill={color} style={{ stroke: "var(--surface-solid)" }} strokeWidth={2} />
           )}
-          <text x={PAD.l} y={H - 4} fill="#9c9c9c" fontSize="9">
+          <text x={PAD.l} y={H - 4} style={AXIS} fontSize="9">
             D{points[0].day} {String(points[0].hour).padStart(2, "0")}:00
           </text>
-          <text x={W - PAD.r} y={H - 4} fill="#9c9c9c" fontSize="9" textAnchor="end">
+          <text x={W - PAD.r} y={H - 4} style={AXIS} fontSize="9" textAnchor="end">
             D{points.at(-1)!.day} {String(points.at(-1)!.hour).padStart(2, "0")}:00
           </text>
           {/* Hit area larger than the line */}
@@ -110,13 +117,13 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
         </svg>
         {hp && hover !== null && (
           <div
-            className="pointer-events-none absolute top-0 rounded-md bg-zinc-950/95 px-2 py-1 text-[11px] text-zinc-200 shadow-lg ring-1 ring-white/10"
+            className="pointer-events-none absolute top-0 rounded-md bg-surface-solid px-2 py-1 text-[11px] text-ink shadow-lg ring-1 ring-line"
             style={{
               left: `${(x(hover) / W) * 100}%`,
               transform: `translateX(${hover > points.length / 2 ? "-105%" : "5%"})`,
             }}
           >
-            <div className="text-zinc-400">
+            <div className="text-ink-2">
               Day {hp.day} · {String(hp.hour).padStart(2, "0")}:00
             </div>
             <div className="flex items-center gap-1.5 font-semibold tabular-nums">
@@ -132,16 +139,21 @@ function LineChart({ title, points, value, format, color, reference }: LineProps
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-xl bg-[#151a23] p-3 ring-1 ring-white/5">
-      <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums text-zinc-100">{value}</div>
-      {sub && <div className="text-[11px] text-zinc-500">{sub}</div>}
+    <div className="rounded-2xl bg-surface-solid p-3 ring-1 ring-line">
+      <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums text-ink">{value}</div>
+      {sub && <div className="text-[11px] text-ink-3">{sub}</div>}
     </div>
   );
 }
 
-export default function EconomyChart({ history, market }: { history: MarketPoint[]; market: MarketState }) {
+export default function EconomyChart({ history, market, trades }: { history: MarketPoint[]; market: MarketState; trades: TradeEvent[] }) {
   const [table, setTable] = useState(false);
+  const { theme } = useTheme();
+  const series = SERIES[theme];
+  const games = trades.filter((t) => t.outcome !== "stall");
+  const fair = games.filter((t) => t.outcome === "fair").length;
+  const betrayals = games.filter((t) => t.outcome === "seller_defected" || t.outcome === "buyer_defected").length;
   const last = history.at(-1);
   const recent = history.slice(-72); // last 3 game days
   const first = recent[0];
@@ -158,18 +170,24 @@ export default function EconomyChart({ history, market }: { history: MarketPoint
         <Stat label="Money supply" value={`${(last?.money_supply ?? 0).toFixed(0)}c`} sub="sum of wallets" />
         <Stat label="Wealth Gini" value={(last?.gini ?? 0).toFixed(3)} sub="0 equal · 1 one holds all" />
         <Stat label="Treasury" value={`${market.treasury.toFixed(0)}c`} sub={`tax rate ${(market.tax_rate * 100).toFixed(0)}%`} />
+        <Stat
+          label="Fair trades"
+          value={games.length ? `${Math.round((100 * fair) / games.length)}%` : "–"}
+          sub={`${games.length} bargaining rounds`}
+        />
+        <Stat label="Betrayals" value={`${betrayals}`} sub="gouged or stiffed (recent)" />
       </div>
 
       <div className="flex justify-end">
-        <button className="text-xs text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline" onClick={() => setTable(!table)}>
+        <button className="text-xs text-ink-2 underline-offset-2 hover:text-ink hover:underline" onClick={() => setTable(!table)}>
           {table ? "Show charts" : "Show as table"}
         </button>
       </div>
 
       {table ? (
-        <div className="max-h-[420px] overflow-y-auto rounded-xl ring-1 ring-white/5">
+        <div className="max-h-[420px] overflow-y-auto rounded-xl ring-1 ring-line">
           <table className="w-full text-xs tabular-nums">
-            <thead className="sticky top-0 bg-zinc-900 text-zinc-400">
+            <thead className="sticky top-0 bg-surface-solid text-ink-2">
               <tr>
                 {["Time", "Bread", "Ore", "GDP 24h", "Gini"].map((h) => (
                   <th key={h} className="px-2 py-1.5 text-right first:text-left">
@@ -178,9 +196,9 @@ export default function EconomyChart({ history, market }: { history: MarketPoint
                 ))}
               </tr>
             </thead>
-            <tbody className="text-zinc-200">
+            <tbody className="text-ink">
               {[...recent].reverse().map((p) => (
-                <tr key={p.tick} className="border-t border-white/5">
+                <tr key={p.tick} className="border-t border-line">
                   <td className="px-2 py-1">
                     D{p.day} {String(p.hour).padStart(2, "0")}:00
                   </td>
@@ -200,7 +218,7 @@ export default function EconomyChart({ history, market }: { history: MarketPoint
             points={recent}
             value={(p) => p.bread_price}
             format={(v) => v.toFixed(2)}
-            color={SERIES.bread}
+            color={series.bread}
             reference={{ value: market.base_prices.bread, label: "base" }}
           />
           <LineChart
@@ -208,7 +226,7 @@ export default function EconomyChart({ history, market }: { history: MarketPoint
             points={recent}
             value={(p) => p.gdp}
             format={(v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : v.toFixed(0))}
-            color={SERIES.gdp}
+            color={series.gdp}
           />
         </>
       )}

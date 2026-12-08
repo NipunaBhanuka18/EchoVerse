@@ -10,9 +10,30 @@ from dataclasses import dataclass
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 
 from app.brain.situation import Situation
-from app.schemas.world import AgentDecision
+from app.schemas.world import AgentDecision, DecisionAction
+
+
+class AgentDecisionWire(BaseModel):
+    """Wire-format twin of `AgentDecision` for Gemini's `response_schema`.
+
+    Identical fields, but *without* `extra="forbid"`: the Gemini Developer API
+    rejects the `additionalProperties` key that `extra="forbid"` emits
+    (400 "Unknown name additional_properties"). Strictness is not lost — every
+    reply is re-validated against the strict `AgentDecision` before use, and a
+    test keeps the two models' fields in lock-step.
+    """
+
+    action: DecisionAction = Field(description="High-level intent for the next game hour.")
+    dialogue: str = Field(max_length=160, description="One short line spoken aloud, in character.")
+    social_post: str | None = Field(
+        default=None, max_length=240, description="Optional post for the town feed, or null."
+    )
+    trust_delta: float = Field(
+        ge=-1.0, le=1.0, description="Change in trust toward the other party (-1..1)."
+    )
 
 SYSTEM_PROMPT = (
     "You are the inner voice of one resident of EchoVerse, a small simulated town "
@@ -47,6 +68,9 @@ def build_prompt(s: Situation) -> str:
     if s.kind == "shock" and s.shock:
         lines.append(f"BREAKING EVENT: {s.shock.value}" + (f' — "{s.shock_message}"' if s.shock_message else ""))
         lines.append("React to this event.")
+    if s.kind == "betrayal" and s.partner_name:
+        lines.append(f"You were just cheated in a market trade by {s.partner_name}: {s.grievance} "
+                     "React in character: accuse them, and decide whether to call them out publicly.")
     if s.partner_name:
         lines.append(
             f"You just bumped into {s.partner_name} ({s.partner_role.value if s.partner_role else '?'}); "
@@ -72,15 +96,15 @@ class GeminiBrain:
             config=types.GenerateContentConfig(
                 system_instruction=SYSTEM_PROMPT,
                 response_mime_type="application/json",
-                response_schema=AgentDecision,
+                response_schema=AgentDecisionWire,
                 temperature=0.9,
                 max_output_tokens=256,
                 thinking_config=types.ThinkingConfig(thinking_budget=0),
             ),
         )
         # Never trust the SDK's parse blindly: re-validate against the strict model.
-        if isinstance(resp.parsed, AgentDecision):
-            decision = resp.parsed
+        if isinstance(resp.parsed, AgentDecisionWire):
+            decision = AgentDecision.model_validate(resp.parsed.model_dump())
         else:
             decision = AgentDecision.model_validate_json(resp.text or "")
         usage = resp.usage_metadata

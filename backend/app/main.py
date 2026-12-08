@@ -23,7 +23,12 @@ def create_app(settings: Settings | None = None, *, autostart: bool = True) -> F
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         gatekeeper = CognitiveGatekeeper(settings)
-        engine = WorldEngine(gatekeeper, seed=settings.sim_seed, tick_interval_ms=settings.tick_interval_ms)
+        engine = WorldEngine(
+            gatekeeper,
+            seed=settings.sim_seed,
+            tick_interval_ms=settings.tick_interval_ms,
+            warmup_ticks=settings.warmup_ticks,
+        )
         app.state.engine = engine
         if autostart:
             await engine.start()

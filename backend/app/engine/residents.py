@@ -18,7 +18,7 @@ class Schedule:
 
 
 DAY = Schedule(6, 8, 17, 22)
-MARKET_HOURS = Schedule(7, 9, 19, 23)
+MARKET_HOURS = Schedule(5, 6, 18, 22)  # stalls open for the breakfast rush
 NIGHT_WATCH = Schedule(14, 22, 6, 10)
 PRESS = Schedule(8, 10, 18, 0)
 
@@ -34,6 +34,7 @@ class ResidentSeed:
     wallet: float
     bread: int
     schedule: Schedule = DAY
+    greed: float | None = None  # overrides the temperament default
 
 
 RESIDENTS: tuple[ResidentSeed, ...] = (
@@ -57,9 +58,9 @@ RESIDENTS: tuple[ResidentSeed, ...] = (
                  "Sings in the tunnels to keep spirits up.", 50, 1),
     # Merchants
     ResidentSeed("a09", "Cyrus Vantablack", R.MERCHANT, T.AMBITIOUS, ("shrewd", "persuasive"),
-                 "Runs the biggest stall and wants a monopoly on bread.", 160, 1, MARKET_HOURS),
+                 "Runs the biggest stall and wants a monopoly on bread.", 160, 1, MARKET_HOURS, 0.85),
     ResidentSeed("a10", "Nell Ashby", R.MERCHANT, T.CHEERFUL, ("fair", "sociable"),
-                 "Prices honestly and remembers every customer's name.", 120, 1, MARKET_HOURS),
+                 "Prices honestly and remembers every customer's name.", 120, 1, MARKET_HOURS, 0.1),
     ResidentSeed("a11", "Otto Brandt", R.MERCHANT, T.ANXIOUS, ("meticulous", "nervous"),
                  "Watches prices like a hawk and panics at every dip.", 110, 1, MARKET_HOURS),
     # Guards

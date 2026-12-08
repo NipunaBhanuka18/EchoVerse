@@ -181,3 +181,81 @@ async def test_llm_failure_degrades_to_mock(clock):
     out = gk.drain()
     assert len(out) == 1 and out[0].source == "mock"
     assert gk.meter().llm_errors == 1
+    assert "quota" in (gk.meter().last_error or "")
+
+
+def test_error_messages_are_redacted():
+    from app.brain.gatekeeper import _redact
+
+    msg = _redact("403 for url https://x/v1?key=AIzaSyA1234567890abcdefghijklmnop&alt=sse")
+    assert "AIza" not in msg and "<redacted>" in msg
+
+
+# ── Phase 2: betrayal cognition & thinking indicator ─────────────────────────
+@pytest.mark.parametrize("temperament", list(Temperament))
+def test_mock_betrayal_is_an_accusation(temperament):
+    d = mock_brain.decide(situation(kind="betrayal", temperament=temperament,
+                                    grievance="Charged me 2.80c extra for bread."))
+    assert d.action is DecisionAction.COMPLAIN and d.trust_delta < 0
+    if temperament is not Temperament.STOIC:
+        assert d.social_post and "Garrick Stone" in d.social_post
+
+
+def test_betrayal_prompt_mentions_grievance():
+    p = build_prompt(situation(kind="betrayal", grievance="Short-changed me 1.40c"))
+    assert "cheated" in p and "Short-changed me 1.40c" in p
+
+
+def test_betrayal_cooldown_is_per_victim_and_defector(clock):
+    gk = CognitiveGatekeeper(mk_settings(encounter_cooldown_s=30), clock=clock)
+    assert gk.try_betrayal("a01", "a09")
+    assert not gk.try_betrayal("a01", "a09")
+    assert gk.try_betrayal("a09", "a01")  # the other direction is a different grievance
+    clock.t = 31
+    assert gk.try_betrayal("a01", "a09")
+
+
+async def test_thinking_lists_agents_awaiting_llm(clock):
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="gemini"), clock=clock, gemini=FakeGemini())
+    gk.submit(situation(speaker_id="a07"))
+    assert gk.meter().thinking == ["a07"]
+    await asyncio.sleep(0.01)
+    assert gk.meter().thinking == []
+
+
+# ── Gemini wire schema (regression: 400 "Unknown name additional_properties") ──
+def test_gemini_wire_schema_is_accepted_by_developer_api():
+    from google import genai
+    from google.genai import _transformers as t
+
+    from app.brain.gemini_brain import AgentDecisionWire
+
+    client = genai.Client(api_key="offline-check")  # no request is sent
+    dumped = t.t_schema(client, AgentDecisionWire).model_dump(exclude_none=True)
+
+    def keys(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from keys(v)
+
+    assert "additional_properties" not in set(keys(dumped))
+    assert set(dumped["properties"]) == {"action", "dialogue", "social_post", "trust_delta"}
+
+
+def test_wire_model_mirrors_strict_contract():
+    from app.brain.gemini_brain import AgentDecisionWire
+
+    strict, wire = AgentDecision.model_fields, AgentDecisionWire.model_fields
+    assert strict.keys() == wire.keys()
+    for name in strict:
+        assert strict[name].annotation == wire[name].annotation
+        assert strict[name].metadata == wire[name].metadata
+    # The wire twin alone would accept junk; the strict re-validation is what rejects it.
+    junk = {"action": "work", "dialogue": "hi", "trust_delta": 0, "x": 3}
+    AgentDecisionWire.model_validate(junk)
+    with pytest.raises(ValidationError):
+        AgentDecision.model_validate(junk)

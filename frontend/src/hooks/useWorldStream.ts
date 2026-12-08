@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_URL } from "@/lib/api";
-import type { AgentState, WorldDelta, WorldSnapshot } from "@/lib/types";
+import type { AgentState, Effect, WorldDelta, WorldSnapshot } from "@/lib/types";
 
 const MAX_POSTS = 200;
+const MAX_LOG = 150;
 const MAX_HISTORY = 24 * 14;
 
 export type Positions = Map<string, { x: number; y: number }>;
@@ -27,6 +28,8 @@ export function useWorldStream() {
   const [world, setWorld] = useState<WorldSnapshot | null>(null);
   const [status, setStatus] = useState<ConnectionState>("connecting");
   const motion = useRef<MotionFrames>({ prev: new Map(), curr: new Map(), at: 0, interval: 150 });
+  // Particle cues bypass React state entirely: the canvas drains this queue each frame.
+  const effects = useRef<Effect[]>([]);
 
   const pushMotion = useCallback((pos: Positions, reset: boolean) => {
     const m = motion.current;
@@ -53,6 +56,7 @@ export function useWorldStream() {
       es.addEventListener("snapshot", (e) => {
         const snap = JSON.parse((e as MessageEvent).data) as WorldSnapshot;
         pushMotion(positionsOf(snap.agents), true);
+        effects.current = [];
         setWorld(snap);
         setStatus("live");
       });
@@ -60,12 +64,23 @@ export function useWorldStream() {
       es.addEventListener("delta", (e) => {
         const d = JSON.parse((e as MessageEvent).data) as WorldDelta;
         pushMotion(positionsOf(d.agents), false);
+        if (d.effects.length && !document.hidden) {
+          effects.current.push(...d.effects);
+          if (effects.current.length > 120) effects.current.splice(0, effects.current.length - 120);
+        }
         setWorld((w) => {
           if (!w) return w;
           const frames = new Map(d.agents.map((f) => [f.id, f]));
           const agents: AgentState[] = w.agents.map((a) => {
             const f = frames.get(a.id);
-            return f ? { ...a, ...f } : a;
+            if (!f) return a;
+            const { intention, ...rest } = f;
+            // Keep the full intention object from the last snapshot/detail poll; only its goal streams.
+            const bdi =
+              a.bdi.intention?.goal === intention || !intention
+                ? a.bdi
+                : { ...a.bdi, intention: a.bdi.intention ? { ...a.bdi.intention, goal: intention } : null };
+            return { ...a, ...rest, bdi };
           });
           return {
             ...w,
@@ -76,7 +91,12 @@ export function useWorldStream() {
             market: d.market,
             history: d.new_points.length ? [...w.history, ...d.new_points].slice(-MAX_HISTORY) : w.history,
             posts: d.new_posts.length ? [...w.posts, ...d.new_posts].slice(-MAX_POSTS) : w.posts,
+            conversations: d.new_conversations.length
+              ? [...w.conversations, ...d.new_conversations].slice(-MAX_LOG)
+              : w.conversations,
+            trades: d.new_trades.length ? [...w.trades, ...d.new_trades].slice(-MAX_LOG) : w.trades,
             bubbles: d.bubbles,
+            rumors: d.rumors,
             active_shocks: d.active_shocks,
             cognition: d.cognition,
           };
@@ -99,5 +119,5 @@ export function useWorldStream() {
     };
   }, [pushMotion]);
 
-  return { world, status, motion };
+  return { world, status, motion, effects };
 }

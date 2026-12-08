@@ -100,6 +100,18 @@ SHOCK_LINES: dict[ShockType, dict[str, str]] = {
 }
 
 
+BETRAYAL_LINES: tuple[str, ...] = (
+    "{partner}, you cheated me! {grievance}",
+    "Shame on you, {partner}. I won't forget this.",
+    "Everyone will hear what you did at the market, {partner}!",
+)
+CALL_OUTS: tuple[str, ...] = (
+    "PSA: {partner_full} ripped me off at the market. {grievance} #hoarder",
+    "Don't trade with {partner_full}. {grievance}",
+    "Fair warning, neighbours: {partner_full} plays dirty. {grievance}",
+)
+
+
 def _pick(options: tuple[str, ...], key: str) -> str:
     return options[zlib.crc32(key.encode()) % len(options)]
 
@@ -115,6 +127,8 @@ def _clip(v: float) -> float:
 def _fmt(template: str, s: Situation) -> str:
     return template.format(
         partner=(s.partner_name or "friend").split()[0],
+        partner_full=s.partner_name or "someone",
+        grievance=s.grievance or "",
         bread=f"{s.bread_price:.2f}",
         ore=f"{s.ore_price:.2f}",
         infl=s.bread_inflation - 1.0,
@@ -146,7 +160,17 @@ def decide(s: Situation) -> AgentDecision:
             trust_delta=0.0,
         )
 
-    # 2. Gossip propagation.
+    # 2. Betrayal in a market trade: accuse, and usually call them out publicly.
+    if s.kind == "betrayal":
+        quiet = s.temperament is T.STOIC and zlib.crc32(key.encode()) % 2 == 0
+        return AgentDecision(
+            action=A.COMPLAIN,
+            dialogue=_fmt(_pick(BETRAYAL_LINES, key), s)[:160],
+            social_post=None if quiet else _fmt(_pick(CALL_OUTS, key), s)[:240],
+            trust_delta=-0.1 - (0.1 if s.temperament is T.GRUMPY else 0.0),
+        )
+
+    # 3. Gossip propagation.
     if s.rumor_to_share and (s.temperament in (T.GOSSIPY, T.ANXIOUS) or zlib.crc32(key.encode()) % 2 == 0):
         return AgentDecision(
             action=A.SPREAD_RUMOR,
@@ -156,7 +180,7 @@ def decide(s: Situation) -> AgentDecision:
             trust_delta=_clip(trust + 0.05),
         )
 
-    # 3. Survival pressure.
+    # 4. Survival pressure.
     if s.hunger >= 70:
         can_afford = s.wallet >= s.bread_price
         return AgentDecision(
@@ -184,7 +208,7 @@ def decide(s: Situation) -> AgentDecision:
         return AgentDecision(action=A.WORK, dialogue="Nearly out of coin. Need an extra shift.",
                              social_post=None, trust_delta=_clip(trust))
 
-    # 4. Everyday chatter, occasionally posted.
+    # 5. Everyday chatter, occasionally posted.
     line = _fmt(_pick(CHATTER[s.temperament], key), s)
     post = None
     if zlib.crc32(f"post|{key}".encode()) % 5 == 0:

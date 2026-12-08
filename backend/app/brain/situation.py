@@ -16,7 +16,7 @@ from app.schemas.world import AgentDecision, AgentRole, ShockType, Temperament
 class Situation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["encounter", "shock"]
+    kind: Literal["encounter", "shock", "betrayal"]
     tick: int
     day: int
     hour: int
@@ -48,6 +48,7 @@ class Situation(BaseModel):
     shock: ShockType | None = None
     shock_message: str | None = None
     rumor_to_share: str | None = None
+    grievance: str | None = None
 
     @property
     def bread_inflation(self) -> float:

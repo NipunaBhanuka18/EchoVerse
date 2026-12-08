@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef } from "react";
+import ThemeToggle from "./ThemeToggle";
 import type { ConnectionState } from "@/hooks/useWorldStream";
 import { api } from "@/lib/api";
 import { fmtClock } from "@/lib/theme";
@@ -8,19 +9,25 @@ import type { WorldSnapshot } from "@/lib/types";
 
 const SPEEDS = [0.5, 1, 2, 4, 8];
 
-function PriceTicker({ label, price, base }: { label: string; price: number; base: number }) {
+function PriceTicker({ icon, label, price, base }: { icon: string; label: string; price: number; base: number }) {
   const prev = useRef(price);
   const dir = price > prev.current + 1e-6 ? "up" : price < prev.current - 1e-6 ? "down" : "flat";
   prev.current = price;
   const infl = price / base - 1;
+  const tone =
+    infl > 0.15
+      ? "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+      : infl < -0.15
+        ? "text-emerald-700 dark:text-emerald-400 bg-emerald-500/10"
+        : "text-ink-2 bg-surface-2";
   return (
-    <div className="flex items-baseline gap-1.5 tabular-nums">
-      <span className="text-xs text-zinc-400">{label}</span>
-      <span className="font-semibold text-zinc-100">{price.toFixed(2)}c</span>
-      <span
-        className={`text-xs ${infl > 0.15 ? "text-rose-400" : infl < -0.15 ? "text-emerald-400" : "text-zinc-400"}`}
-        title="vs. base price"
-      >
+    <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-1.5 ring-1 ring-line tabular-nums">
+      <span className="text-base">{icon}</span>
+      <div className="leading-tight">
+        <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{label}</div>
+        <div className="font-bold text-ink">{price.toFixed(2)}c</div>
+      </div>
+      <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${tone}`} title="vs. base price">
         {dir === "up" ? "▲" : dir === "down" ? "▼" : "•"} {infl >= 0 ? "+" : ""}
         {(infl * 100).toFixed(0)}%
       </span>
@@ -31,73 +38,93 @@ function PriceTicker({ label, price, base }: { label: string; price: number; bas
 export default function HudBar({ world, status }: { world: WorldSnapshot | null; status: ConnectionState }) {
   const cog = world?.cognition;
   const live = cog?.effective_mode === "gemini";
+  const night = world ? world.clock.hour < 6 || world.clock.hour >= 20 : false;
 
   return (
-    <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-white/5 bg-zinc-950/80 px-5 py-3 backdrop-blur">
-      <div className="flex items-center gap-2">
-        <span className="text-lg font-bold tracking-tight text-zinc-50">
-          Echo<span className="text-sky-400">Verse</span>
-        </span>
-        <span
-          className={`h-2 w-2 rounded-full ${status === "live" ? "bg-emerald-400" : status === "connecting" ? "bg-amber-400 animate-pulse" : "bg-rose-500"}`}
-          title={`stream: ${status}`}
-        />
+    <header className="glass relative z-20 mx-3 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-2.5">
+      <div className="flex items-center gap-2.5">
+        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 via-violet-500 to-amber-400 text-lg font-black text-white shadow-lg shadow-violet-500/30">
+          ◈
+        </div>
+        <div className="leading-tight">
+          <div className="text-[15px] font-extrabold tracking-tight text-ink">
+            Echo<span className="bg-gradient-to-r from-cyan-500 to-violet-500 bg-clip-text text-transparent">Verse</span>
+          </div>
+          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-3">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${status === "live" ? "bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" : status === "connecting" ? "pulse-soft bg-amber-400" : "bg-rose-500"}`}
+            />
+            {status}
+          </div>
+        </div>
       </div>
 
       {world ? (
         <>
-          <div className="font-mono text-sm text-zinc-200 tabular-nums">
+          <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-1.5 font-mono text-sm font-semibold text-ink ring-1 ring-line tabular-nums">
+            <span>{night ? "🌙" : "☀️"}</span>
             {fmtClock(world.clock.day, world.clock.hour, world.clock.minute)}
           </div>
-          <PriceTicker label="🍞 Bread" price={world.market.prices.bread} base={world.market.base_prices.bread} />
-          <PriceTicker label="⛏ Ore" price={world.market.prices.ore} base={world.market.base_prices.ore} />
+          <PriceTicker icon="🍞" label="Bread" price={world.market.prices.bread} base={world.market.base_prices.bread} />
+          <PriceTicker icon="💎" label="Ore" price={world.market.prices.ore} base={world.market.base_prices.ore} />
 
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             <span
-              className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${live ? "bg-violet-500/20 text-violet-300 ring-1 ring-violet-400/40" : "bg-zinc-700/40 text-zinc-300 ring-1 ring-white/10"}`}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ring-1 ${live ? "bg-violet-500/15 text-violet-700 ring-violet-500/40 dark:text-violet-300" : "bg-cyan-500/10 text-cyan-700 ring-cyan-500/30 dark:text-cyan-300"}`}
               title={cog?.fallback_reason ?? (live ? `${cog?.model_fast} / ${cog?.model_smart}` : "Deterministic templates, $0")}
             >
-              BRAIN: {cog?.effective_mode.toUpperCase()}
-              {cog?.fallback_reason ? " (fallback)" : ""}
+              {live ? "✦" : "◇"} BRAIN: {cog?.effective_mode.toUpperCase()}
+              {cog?.fallback_reason ? " · fallback" : ""}
             </span>
+            {cog && cog.llm_errors > 0 && (
+              <span
+                className="pop-in rounded-full bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-700 ring-1 ring-rose-500/40 dark:text-rose-300"
+                title={cog.last_error ?? "LLM calls are failing; decisions fall back to the mock brain."}
+              >
+                ⚠ {cog.llm_errors} LLM error{cog.llm_errors === 1 ? "" : "s"} · using mock
+              </span>
+            )}
             <span
-              className="rounded-md bg-zinc-900 px-2.5 py-1 font-mono text-xs text-zinc-300 ring-1 ring-white/10 tabular-nums"
+              className="rounded-full bg-surface-2 px-3 py-1 font-mono text-[11px] font-semibold text-ink-2 ring-1 ring-line tabular-nums"
               title={`Mock decisions: ${cog?.mock_decisions_count} · Tokens in/out: ${cog?.prompt_tokens}/${cog?.output_tokens} · In flight: ${cog?.inflight} · Gated (cooldown/budget): ${cog?.gated_by_cooldown}/${cog?.gated_by_budget} · Errors: ${cog?.llm_errors}`}
             >
-              Calls: {cog?.llm_calls_count}/{cog?.call_budget} | Est. Cost: ${cog?.estimated_cost_usd.toFixed(4)}
+              Calls: <span className="text-ink">{cog?.llm_calls_count}</span>/{cog?.call_budget} | Est. Cost:{" "}
+              <span className="text-emerald-600 dark:text-emerald-400">${cog?.estimated_cost_usd.toFixed(4)}</span>
             </span>
 
-            <div className="flex items-center gap-1 rounded-lg bg-zinc-900 p-1 ring-1 ring-white/10">
+            <div className="flex items-center gap-0.5 rounded-full bg-surface-2 p-1 ring-1 ring-line">
               <button
-                className="rounded-md px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                className="rounded-full px-3 py-1 text-xs font-semibold text-ink transition hover:bg-accent/15"
                 onClick={() => api.control(world.paused ? "resume" : "pause")}
               >
-                {world.paused ? "▶ Resume" : "⏸ Pause"}
+                {world.paused ? "▶ Play" : "❚❚ Pause"}
               </button>
               <select
-                className="rounded-md bg-transparent px-1.5 py-1 text-xs text-zinc-200 outline-none hover:bg-white/10"
+                className="rounded-full bg-transparent px-2 py-1 text-xs font-semibold text-ink outline-none hover:bg-accent/15"
                 value={world.speed}
                 onChange={(e) => api.control("speed", Number(e.target.value))}
                 aria-label="Simulation speed"
               >
                 {SPEEDS.map((s) => (
-                  <option key={s} value={s} className="bg-zinc-900">
+                  <option key={s} value={s} className="bg-surface-solid text-ink">
                     {s}×
                   </option>
                 ))}
               </select>
               <button
-                className="rounded-md px-2.5 py-1 text-xs font-medium text-zinc-400 hover:bg-rose-500/20 hover:text-rose-300"
+                className="rounded-full px-3 py-1 text-xs font-semibold text-ink-3 transition hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-300"
                 onClick={() => confirm("Reset the town to day 1?") && api.control("reset")}
               >
                 ↺ Reset
               </button>
             </div>
+            <ThemeToggle />
           </div>
         </>
       ) : (
-        <div className="text-sm text-zinc-500">
+        <div className="ml-auto flex items-center gap-3 text-sm text-ink-3">
           {status === "offline" ? "Backend offline — start it with `uv run uvicorn app.main:app`" : "Connecting…"}
+          <ThemeToggle />
         </div>
       )}
     </header>

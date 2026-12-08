@@ -66,6 +66,28 @@ class ShockType(StrEnum):
     CUSTOM_RUMOR = "CUSTOM_RUMOR"
 
 
+class IntentionGoal(StrEnum):
+    EAT = "eat"
+    WORK = "work"
+    REST = "rest"
+    SLEEP = "sleep"
+    SOCIALIZE = "socialize"
+    GO_HOME = "go_home"
+
+
+class Move(StrEnum):
+    COOPERATE = "COOPERATE"
+    DEFECT = "DEFECT"
+
+
+class TradeOutcome(StrEnum):
+    FAIR = "fair"                      # (C, C)
+    SELLER_DEFECTED = "seller_defected"  # merchant gouged the buyer
+    BUYER_DEFECTED = "buyer_defected"    # buyer short-changed the merchant
+    DEADLOCK = "deadlock"              # (D, D) — no trade
+    STALL = "stall"                    # no merchant on duty: plain market purchase
+
+
 class DecisionAction(StrEnum):
     """The closed set of intents an LLM may express. The engine maps each to a
     deterministic goal; it never receives raw coordinates."""
@@ -98,6 +120,44 @@ class Personality(Strict):
     temperament: Temperament
     traits: list[str] = Field(max_length=4)
     bio: str
+    greed: float = Field(ge=0, le=1, description="Temptation to defect in trades.")
+
+
+# ── BDI (Belief–Desire–Intention) ─────────────────────────────────────────────
+class Beliefs(Strict):
+    """What the agent thinks is true — not necessarily what *is* true."""
+
+    perceived_bread_price: float
+    known_hoarders: list[str] = Field(default_factory=list)
+    trust_scores: dict[str, float] = Field(default_factory=dict)
+    active_rumors: list[str] = Field(default_factory=list)
+
+
+class Desires(Strict):
+    """Weighted utilities in [0, 1]; recomputed every tick from beliefs + body."""
+
+    survival: float = Field(ge=0, le=1)
+    wealth: float = Field(ge=0, le=1)
+    reputation: float = Field(ge=0, le=1)
+
+
+class Intention(Strict):
+    """A committed multi-step plan. Kept until done, failed, or out-competed."""
+
+    goal: IntentionGoal
+    plan: list[str]
+    step: int = 0
+    status: Literal["active", "done", "failed"] = "active"
+    since_tick: int
+    utility: float
+    reason: str
+    source: Literal["deliberation", "cognition"] = "deliberation"
+
+
+class BDIState(Strict):
+    beliefs: Beliefs
+    desires: Desires
+    intention: Intention | None = None
 
 
 class AgentState(Strict):
@@ -116,8 +176,7 @@ class AgentState(Strict):
     activity: Activity = Activity.IDLE
     mood: str = "content"
     memories: list[str] = Field(default_factory=list)
-    trust: dict[str, float] = Field(default_factory=dict)
-    known_rumors: list[str] = Field(default_factory=list)
+    bdi: BDIState
 
 
 class AgentFrame(Strict):
@@ -131,6 +190,7 @@ class AgentFrame(Strict):
     energy: float
     wallet: float
     mood: str
+    intention: IntentionGoal | None
 
 
 # ── Economy ───────────────────────────────────────────────────────────────────
@@ -169,6 +229,60 @@ class SocialPost(Strict):
     content: str
     kind: Literal["chatter", "complaint", "rumor", "news", "system"]
     source: Literal["mock", "gemini", "engine"]
+
+
+class Conversation(Strict):
+    """A cognition-driven exchange, rendered as a chat thread in Town Pulse."""
+
+    id: int
+    tick: int
+    day: int
+    hour: int
+    minute: int
+    kind: Literal["encounter", "shock", "betrayal"]
+    speaker_id: str
+    speaker_name: str
+    speaker_role: AgentRole
+    speaker_mood: str
+    listener_id: str | None = None
+    listener_name: str | None = None
+    listener_role: AgentRole | None = None
+    dialogue: str
+    reply: str | None = None
+    trust_delta: float
+    action: DecisionAction
+    source: Literal["mock", "gemini"]
+
+
+class TradeEvent(Strict):
+    """One round of the repeated bargaining game at the Market."""
+
+    id: int
+    tick: int
+    day: int
+    hour: int
+    minute: int
+    buyer_id: str
+    buyer_name: str
+    seller_id: str | None
+    seller_name: str | None
+    buyer_move: Move | None
+    seller_move: Move | None
+    outcome: TradeOutcome
+    qty: int
+    unit_price: float
+    paid: float
+    surplus: float = Field(description="Coins extracted by the defector (0 if none).")
+    buyer_trust_delta: float
+    seller_trust_delta: float
+
+
+class Effect(Strict):
+    """Ephemeral visual cue for the canvas particle system."""
+
+    kind: Literal["coins", "spend", "hunger", "trade_fair", "betrayal", "deadlock", "rumor"]
+    agent_id: str
+    label: str
 
 
 class SpeechBubble(Strict):
@@ -253,6 +367,8 @@ class CognitionMeter(Strict):
     inflight: int = 0
     gated_by_cooldown: int = 0
     gated_by_budget: int = 0
+    thinking: list[str] = Field(default_factory=list, description="Agents awaiting a live LLM reply.")
+    last_error: str | None = Field(default=None, description="Most recent LLM failure (redacted, truncated).")
 
 
 # ── World stream ──────────────────────────────────────────────────────────────
@@ -271,6 +387,8 @@ class WorldSnapshot(Strict):
     market: MarketState
     history: list[MarketPoint]
     posts: list[SocialPost]
+    conversations: list[Conversation]
+    trades: list[TradeEvent]
     bubbles: list[SpeechBubble]
     rumors: list[Rumor]
     active_shocks: list[ActiveShock]
@@ -285,6 +403,10 @@ class WorldDelta(Strict):
     market: MarketState
     new_points: list[MarketPoint]
     new_posts: list[SocialPost]
+    new_conversations: list[Conversation]
+    new_trades: list[TradeEvent]
+    effects: list[Effect]
     bubbles: list[SpeechBubble]
+    rumors: list[Rumor]
     active_shocks: list[ActiveShock]
     cognition: CognitionMeter

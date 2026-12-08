@@ -38,7 +38,7 @@ PRODUCTION_PER_TICK: dict[AgentRole, tuple[ResourceType, float]] = {
     AgentRole.MINER: (ORE, 0.02),
 }
 MERCHANT_COMMISSION = 0.08
-PRICE_EASING = 0.03
+PRICE_EASING = 0.015
 ORDER_DECAY = 0.998
 UNMET_DECAY = 0.995
 BREAD_SPOILAGE_PER_HOUR = 0.006
@@ -80,7 +80,7 @@ class Economy:
     baseline_demand: dict[ResourceType, float] = field(
         default_factory=lambda: {BREAD: 36.0, ORE: 30.0}
     )
-    supply: dict[ResourceType, float] = field(default_factory=lambda: {BREAD: 32.0, ORE: 30.0})
+    supply: dict[ResourceType, float] = field(default_factory=lambda: {BREAD: 40.0, ORE: 30.0})
     recent_orders: dict[ResourceType, float] = field(default_factory=lambda: {BREAD: 12.0, ORE: 0.0})
     unmet: dict[ResourceType, float] = field(default_factory=lambda: {BREAD: 0.0, ORE: 0.0})
     prices: dict[ResourceType, float] = field(default_factory=dict)
@@ -165,6 +165,10 @@ class Economy:
         self._hour_gdp += p.cost
         self._sales_this_tick += p.cost
         return p
+
+    def note_unfilled(self, r: ResourceType, qty: int) -> None:
+        """Demand that walked away without trading (e.g. a bargaining deadlock)."""
+        self.recent_orders[r] += qty
 
     def take_merchant_commission(self) -> float:
         pool = self._sales_this_tick * MERCHANT_COMMISSION

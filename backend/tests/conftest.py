@@ -25,9 +25,10 @@ def settings() -> Settings:
     return Settings(brain_mode="mock", gemini_api_key=None, _env_file=None)  # type: ignore[call-arg]
 
 
-def make_engine(clock: FakeClock, seed: int = 42) -> WorldEngine:
+def make_engine(clock: FakeClock, seed: int = 42, *, warmup: bool = False) -> WorldEngine:
+    """Cold-start engines keep unit tests fast; pass warmup=True for the production pre-roll."""
     gk = CognitiveGatekeeper(Settings(brain_mode="mock", _env_file=None), clock=clock)  # type: ignore[call-arg]
-    return WorldEngine(gk, seed=seed)
+    return WorldEngine(gk, seed=seed, warmup_ticks=1440 if warmup else 0)
 
 
 def run(engine: WorldEngine, clock: FakeClock, ticks: int) -> None:

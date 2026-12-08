@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from collections.abc import Callable
 
@@ -26,6 +27,11 @@ from app.schemas.world import CognitionMeter
 log = logging.getLogger("echoverse.brain")
 
 AGENT_COOLDOWN_S = 8.0  # one agent can't start conversations back-to-back
+_SECRETS = re.compile(r"AIza[0-9A-Za-z_\-]{20,}|(key=)[^&\s'\"]+")
+
+
+def _redact(msg: str) -> str:
+    return _SECRETS.sub(lambda m: (m.group(1) or "") + "<redacted>", msg)[:240]
 
 
 class CognitiveGatekeeper:
@@ -41,8 +47,10 @@ class CognitiveGatekeeper:
         self._agent_last: dict[str, float] = {}
         self._results: list[CognitionResult] = []
         self._tasks: set[asyncio.Task[None]] = set()
+        self._thinking: dict[asyncio.Task[None], str] = {}
 
         self.fallback_reason: str | None = None
+        self.last_error: str | None = None
         self._gemini = gemini
         if settings.brain_mode == "gemini" and self._gemini is None:
             if not settings.gemini_api_key:
@@ -89,6 +97,19 @@ class CognitiveGatekeeper:
         self._agent_last[a] = self._agent_last[b] = now
         return True
 
+    def try_betrayal(self, victim: str, defector: str) -> bool:
+        """A betrayal is dramatic enough to skip the per-agent cooldown, but the
+        same pair can only blow up once per cooldown window."""
+        now = self._clock()
+        key = ("!" + victim, defector)
+        last = self._pair_last.get(key)
+        if last is not None and now - last < self.settings.encounter_cooldown_s:
+            self.gated_cooldown += 1
+            return False
+        self._pair_last[key] = now
+        self._agent_last[victim] = now
+        return True
+
     def reset_cooldowns(self) -> None:
         self._pair_last.clear()
         self._agent_last.clear()
@@ -108,7 +129,12 @@ class CognitiveGatekeeper:
             return
         task = asyncio.get_running_loop().create_task(self._resolve_llm(situation, smart))
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._thinking[task] = situation.speaker_id
+        task.add_done_callback(self._forget_task)
+
+    def _forget_task(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        self._thinking.pop(task, None)
 
     def _resolve_mock(self, s: Situation) -> None:
         self.mock_decisions += 1
@@ -122,7 +148,8 @@ class CognitiveGatekeeper:
         except Exception as exc:  # network, quota, schema violation…
             self.llm_errors += 1
             self.llm_calls += 1  # a failed call may still be billed; count it against budget
-            log.warning("Gemini call failed (%s); using mock decision", exc)
+            self.last_error = _redact(f"{type(exc).__name__}: {exc}")
+            log.warning("Gemini call failed (%s); using mock decision", self.last_error)
             self._resolve_mock(s)
             return
         self.llm_calls += 1
@@ -158,6 +185,8 @@ class CognitiveGatekeeper:
             inflight=len(self._tasks),
             gated_by_cooldown=self.gated_cooldown,
             gated_by_budget=self.gated_budget,
+            thinking=sorted(set(self._thinking.values())),
+            last_error=self.last_error,
         )
 
     async def aclose(self) -> None:

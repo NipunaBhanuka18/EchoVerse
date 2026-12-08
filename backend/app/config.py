@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     encounter_cooldown_s: float = Field(default=30.0, ge=0)
 
     tick_interval_ms: int = Field(default=150, ge=20)
+    warmup_ticks: int = Field(default=1440, ge=0, description="Silent pre-roll before Day 1 06:00.")
     sim_seed: int = 42
     cors_origins: list[str] = ["http://localhost:3000"]
 

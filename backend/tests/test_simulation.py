@@ -49,7 +49,7 @@ def test_encounters_produce_dialogue_and_memories():
     m = e.gatekeeper.meter()
     assert m.mock_decisions_count > 10 and m.llm_calls_count == 0
     assert any(a.memories for a in e.agents.values())
-    assert any(a.trust for a in e.agents.values())
+    assert any(a.bdi.beliefs.trust_scores for a in e.agents.values())
 
 
 def test_drought_inflates_bread():
@@ -81,7 +81,7 @@ def test_rumor_propagates_through_encounters():
     assert e.rumors["r1"].reach == 1
     run(e, c, 24 * 60)
     assert e.rumors["r1"].reach > 2
-    assert sum("r1" in a.known_rumors for a in e.agents.values()) == e.rumors["r1"].reach
+    assert sum("r1" in a.bdi.beliefs.active_rumors for a in e.agents.values()) == e.rumors["r1"].reach
 
 
 def test_shocks_expire():
@@ -99,3 +99,71 @@ def test_delta_drains_new_posts():
     e.apply_god_mode(GodModeEvent(type=ShockType.STIMULUS))
     assert e.delta().new_posts
     assert e.delta().new_posts == []
+
+
+# ── Phase 2: BDI, bargaining, warm-up ────────────────────────────────────────
+def test_warmup_starts_day1_at_steady_state_without_cognition():
+    c = FakeClock()
+    e = make_engine(c, warmup=True)
+    assert e.tick == 0 and (e.clock.day, e.clock.hour) == (1, 6)
+    assert not e.posts and not e.trades and not e.conversations and len(e.history) == 1
+    assert all(not a.memories and not a.bdi.beliefs.trust_scores for a in e.agents.values())
+    assert e.gatekeeper.meter().mock_decisions_count == 0  # silent pre-roll: no cognition at all
+    assert e.economy.gdp_24h > 0  # GDP window already populated
+    run(e, c, 24 * 60)
+    day1 = [p.bread_price for p in e.history if p.day == 1]
+    base = e.economy.base_prices[BREAD]
+    assert min(day1) > 0.6 * base, "no first-evening price crash"
+
+
+def test_every_agent_has_a_bdi_stack_and_intentions():
+    c = FakeClock()
+    e = make_engine(c)
+    run(e, c, 3 * 60)
+    for a in e.agents.values():
+        d = a.bdi.desires
+        assert 0 <= d.survival <= 1 and 0 <= d.wealth <= 1 and 0 <= d.reputation <= 1
+        assert a.bdi.intention is not None and a.bdi.intention.reason
+    goals = {a.bdi.intention.goal.value for a in e.agents.values() if a.bdi.intention}
+    assert "work" in goals
+
+
+def test_market_bargaining_produces_game_outcomes_and_trust():
+    c = FakeClock()
+    e = make_engine(c, warmup=True)
+    run(e, c, 3 * 24 * 60)
+    outcomes = Counter(t.outcome.value for t in e.trades)
+    assert outcomes["fair"] > 0
+    assert outcomes["seller_defected"] + outcomes["buyer_defected"] > 0
+    for t in e.trades:
+        if t.outcome.value in ("seller_defected", "buyer_defected"):
+            assert t.surplus > 0
+        if t.outcome.value == "deadlock":
+            assert t.qty == 0 and t.paid == 0
+
+
+def test_betrayal_marks_hoarder_and_triggers_accusation():
+    c = FakeClock()
+    e = make_engine(c, warmup=True)
+    run(e, c, 3 * 24 * 60)
+    betrayals = [cv for cv in e.conversations if cv.kind == "betrayal"]
+    assert betrayals, "expected at least one betrayal accusation in 3 days"
+    assert all(cv.trust_delta < 0 for cv in betrayals)
+    assert any(a.bdi.beliefs.known_hoarders for a in e.agents.values())
+
+
+def test_delta_carries_effects_trades_and_conversations():
+    c = FakeClock()
+    e = make_engine(c, warmup=True)
+    kinds: set[str] = set()
+    trades = convos = 0
+    for _ in range(12 * 60):
+        c.t += 0.15
+        e.step()
+        d = e.delta()
+        kinds |= {fx.kind for fx in d.effects}
+        trades += len(d.new_trades)
+        convos += len(d.new_conversations)
+        assert all(f.intention is not None or f.activity.value in ("idle", "walking") for f in d.agents)
+    assert {"coins", "hunger", "spend"} <= kinds
+    assert trades > 0 and convos > 0

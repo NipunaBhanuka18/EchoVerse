@@ -29,7 +29,7 @@ def test_god_mode_validation_and_effects():
         r = c.post("/api/v1/god-mode",
                    json={"type": "CUSTOM_RUMOR", "message": "The mayor hoards bread", "target_agent_id": "a09"})
         assert r.status_code == 200
-        assert c.get("/api/v1/agents/a09").json()["known_rumors"] == ["r1"]
+        assert c.get("/api/v1/agents/a09").json()["bdi"]["beliefs"]["active_rumors"] == ["r1"]
 
 
 def test_control():

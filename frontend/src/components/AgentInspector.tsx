@@ -2,24 +2,36 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { ROLE_COLOR, ROLE_GLYPH } from "@/lib/theme";
+import { GOAL_META, ROLE_COLOR, ROLE_GLYPH, STEP_LABEL, moodStyle } from "@/lib/theme";
 import type { AgentState, Rumor } from "@/lib/types";
 
-function Bar({ label, value, invert }: { label: string; value: number; invert?: boolean }) {
-  const bad = invert ? value > 70 : value < 30;
+function Meter({ label, value, grad, hint }: { label: string; value: number; grad: string; hint?: string }) {
+  const pct = Math.max(0, Math.min(100, value * 100));
   return (
-    <div>
-      <div className="mb-1 flex justify-between text-xs">
-        <span className="text-zinc-400">{label}</span>
-        <span className="tabular-nums text-zinc-200">{value.toFixed(0)}/100</span>
+    <div title={hint}>
+      <div className="mb-1 flex justify-between text-[11px] font-semibold">
+        <span className="text-ink-2">{label}</span>
+        <span className="tabular-nums text-ink">{value.toFixed(2)}</span>
       </div>
-      <div className="h-2 overflow-hidden rounded-full bg-zinc-800">
+      <div className="h-2.5 overflow-hidden rounded-full bg-surface-2 ring-1 ring-line">
         <div
-          className={`h-full rounded-full transition-all duration-300 ${bad ? "bg-rose-500" : "bg-emerald-500"}`}
-          style={{ width: `${Math.max(0, Math.min(100, value))}%` }}
+          className={`bar-shimmer h-full rounded-full bg-gradient-to-r ${grad} transition-[width] duration-500 ease-out`}
+          style={{ width: `${pct}%` }}
         />
       </div>
     </div>
+  );
+}
+
+function Section({ title, children, accent }: { title: string; children: React.ReactNode; accent: string }) {
+  return (
+    <section className="rounded-2xl bg-surface-2 p-3 ring-1 ring-line">
+      <h3 className="mb-2 flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.16em] text-ink-2">
+        <span className={`h-2 w-2 rounded-full ${accent}`} />
+        {title}
+      </h3>
+      {children}
+    </section>
   );
 }
 
@@ -27,11 +39,12 @@ interface Props {
   agent: AgentState | null;
   agents: AgentState[];
   rumors: Rumor[];
+  bread: { price: number; base: number };
   onSelect: (id: string) => void;
 }
 
-export default function AgentInspector({ agent, agents, rumors, onSelect }: Props) {
-  // Memories / trust / inventory aren't in the per-tick stream: poll the detail endpoint.
+export default function AgentInspector({ agent, agents, rumors, bread, onSelect }: Props) {
+  // The BDI stack, memories and inventory aren't in the per-tick stream: poll the detail endpoint.
   const [detail, setDetail] = useState<AgentState | null>(null);
   const id = agent?.id;
 
@@ -40,7 +53,7 @@ export default function AgentInspector({ agent, agents, rumors, onSelect }: Prop
     let alive = true;
     const load = () => api.agent(id).then((a) => alive && setDetail(a)).catch(() => {});
     load();
-    const t = setInterval(load, 1500);
+    const t = setInterval(load, 1000);
     return () => {
       alive = false;
       clearInterval(t);
@@ -49,120 +62,224 @@ export default function AgentInspector({ agent, agents, rumors, onSelect }: Prop
 
   if (!agent) {
     return (
-      <div className="grid gap-2 p-3">
-        <p className="px-1 pb-1 text-sm text-zinc-500">Click a resident on the map — or pick one here.</p>
-        {agents.map((a) => (
-          <button
-            key={a.id}
-            onClick={() => onSelect(a.id)}
-            className="flex items-center gap-3 rounded-lg bg-zinc-900/60 px-3 py-2 text-left ring-1 ring-white/5 hover:bg-zinc-800"
-          >
-            <span className="h-3 w-3 rounded-full" style={{ background: ROLE_COLOR[a.role] }} />
-            <span className="text-sm text-zinc-200">{a.name}</span>
-            <span className="text-xs text-zinc-500">{a.role}</span>
-            <span className="ml-auto text-xs text-zinc-500">{a.activity}</span>
-          </button>
-        ))}
+      <div className="grid gap-1.5 p-3">
+        <p className="px-1 pb-1 text-sm text-ink-3">Click a resident on the map — or pick one here.</p>
+        {agents.map((a) => {
+          const m = moodStyle(a.mood);
+          return (
+            <button
+              key={a.id}
+              onClick={() => onSelect(a.id)}
+              className="spring-in flex items-center gap-3 rounded-xl bg-surface-2 px-3 py-2 text-left ring-1 ring-line transition hover:-translate-y-0.5 hover:ring-accent/40"
+            >
+              <span className="h-3 w-3 rounded-full" style={{ background: ROLE_COLOR[a.role] }} />
+              <span className="text-sm font-semibold text-ink">{a.name}</span>
+              <span className="text-xs text-ink-3">{a.role}</span>
+              <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${m.cls}`}>
+                {m.emoji} {m.label}
+              </span>
+            </button>
+          );
+        })}
       </div>
     );
   }
 
   const d = detail?.id === agent.id ? detail : null;
+  const mind = d?.bdi ?? agent.bdi;
   const names = new Map(agents.map((a) => [a.id, a.name]));
-  const trust = Object.entries(d?.trust ?? {}).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 5);
+  const trust = Object.entries(mind.beliefs.trust_scores).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6);
   const rumorText = new Map(rumors.map((r) => [r.id, r.text]));
+  const intent = mind.intention;
+  const goal = intent ? GOAL_META[intent.goal] : null;
+  const perceived = mind.beliefs.perceived_bread_price;
+  const gap = perceived / bread.price - 1;
+  const m = moodStyle(agent.mood);
+  const color = ROLE_COLOR[agent.role];
 
   return (
-    <div className="space-y-4 p-4">
-      <div className="flex items-start gap-3">
-        <div
-          className="grid h-12 w-12 shrink-0 place-items-center rounded-full text-xl font-bold text-zinc-950"
-          style={{ background: ROLE_COLOR[agent.role] }}
-        >
-          {agent.name[0]}
-        </div>
-        <div className="min-w-0">
-          <h2 className="truncate text-lg font-semibold text-zinc-50">{agent.name}</h2>
-          <p className="text-sm text-zinc-400">
-            {ROLE_GLYPH[agent.role]} {agent.role} · <span className="italic">{agent.personality.temperament}</span> ·{" "}
-            {agent.personality.traits.join(", ")}
-          </p>
-          <p className="mt-1 text-xs text-zinc-500">{agent.personality.bio}</p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 gap-2 text-center">
-        {[
-          ["Wallet", `${agent.wallet.toFixed(1)}c`],
-          ["Doing", agent.activity],
-          ["Mood", agent.mood],
-        ].map(([k, v]) => (
-          <div key={k} className="rounded-lg bg-zinc-900 p-2 ring-1 ring-white/5">
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">{k}</div>
-            <div className="truncate text-sm font-semibold text-zinc-100 tabular-nums">{v}</div>
+    <div key={agent.id} className="spring-in space-y-3 p-3">
+      {/* Identity */}
+      <div className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
+        <div className="flex items-start gap-3">
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#0b0c18] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
+            {agent.name[0]}
           </div>
-        ))}
-      </div>
-
-      <div className="space-y-2.5">
-        <Bar label="Hunger" value={agent.hunger} invert />
-        <Bar label="Energy" value={agent.energy} />
-      </div>
-
-      <section>
-        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">Inventory</h3>
-        <div className="flex gap-2 text-sm text-zinc-200">
-          <span className="rounded-md bg-zinc-900 px-2 py-1 ring-1 ring-white/5">🍞 {d?.inventory.bread ?? "–"}</span>
-          <span className="rounded-md bg-zinc-900 px-2 py-1 ring-1 ring-white/5">⛏ {d?.inventory.ore ?? "–"}</span>
+          <div className="min-w-0">
+            <h2 className="truncate text-lg font-extrabold text-ink">{agent.name}</h2>
+            <p className="text-[12px] font-medium text-ink-2">
+              {ROLE_GLYPH[agent.role]} {agent.role} · <i>{agent.personality.temperament}</i> · {agent.personality.traits.join(", ")}
+            </p>
+            <p className="mt-1 text-[11px] text-ink-3">{agent.personality.bio}</p>
+          </div>
         </div>
-      </section>
+        <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+          {[
+            ["Wallet", `${agent.wallet.toFixed(1)}c`],
+            ["Doing", agent.activity],
+            ["Greed", agent.personality.greed.toFixed(2)],
+            ["Pocket", `${d?.inventory.bread ?? "–"}🍞`],
+          ].map(([k, v]) => (
+            <div key={k} className="rounded-xl bg-surface p-1.5 ring-1 ring-line">
+              <div className="text-[9px] font-bold uppercase tracking-wider text-ink-3">{k}</div>
+              <div className="truncate text-[13px] font-bold text-ink tabular-nums">{v}</div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${m.cls}`}>
+            {m.emoji} {m.label}
+          </span>
+          <div className="flex flex-1 items-center gap-1.5 text-[10px] text-ink-3">
+            Hunger
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+              <div className={`h-full rounded-full ${agent.hunger > 70 ? "bg-rose-500" : "bg-amber-400"}`} style={{ width: `${agent.hunger}%` }} />
+            </div>
+            Energy
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-surface-2">
+              <div className={`h-full rounded-full ${agent.energy < 25 ? "bg-rose-500" : "bg-emerald-500"}`} style={{ width: `${agent.energy}%` }} />
+            </div>
+          </div>
+        </div>
+      </div>
 
-      {d && d.known_rumors.length > 0 && (
-        <section>
-          <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">Rumors heard</h3>
-          <ul className="space-y-1 text-sm text-violet-300">
-            {d.known_rumors.map((r) => (
-              <li key={r}>“{rumorText.get(r) ?? r}”</li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section>
-        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">Relationships</h3>
-        {trust.length === 0 ? (
-          <p className="text-xs text-zinc-500">Hasn&apos;t met anyone yet.</p>
+      {/* Intention */}
+      <Section title="Intention · committed plan" accent="bg-cyan-400">
+        {intent && goal ? (
+          <>
+            <div className="flex items-center gap-2">
+              <span className={`grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br ${goal.tone} text-lg text-white shadow`}>{goal.icon}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
+                  {goal.label}
+                  {intent.source === "cognition" && (
+                    <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-bold text-violet-700 dark:text-violet-300">nudged by cognition</span>
+                  )}
+                </div>
+                <div className="truncate text-[11px] text-ink-2">{intent.reason}</div>
+              </div>
+              <span className="rounded-lg bg-surface px-2 py-1 font-mono text-[11px] font-bold text-ink ring-1 ring-line" title="Utility of the winning option">
+                u={intent.utility.toFixed(2)}
+              </span>
+            </div>
+            <ol className="mt-3 flex flex-wrap items-center gap-1">
+              {intent.plan.map((s, i) => {
+                const done = i < intent.step || intent.status === "done";
+                const cur = i === intent.step && intent.status === "active";
+                return (
+                  <li key={i} className="flex items-center gap-1">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${done ? "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300" : cur ? "pulse-soft bg-cyan-500/20 text-cyan-800 ring-cyan-500/50 dark:text-cyan-200" : "bg-surface text-ink-3 ring-line"}`}
+                    >
+                      {done ? "✓ " : cur ? "▸ " : ""}
+                      {STEP_LABEL[s] ?? s}
+                    </span>
+                    {i < intent.plan.length - 1 && <span className="text-ink-3">›</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </>
         ) : (
-          <ul className="space-y-1">
-            {trust.map(([oid, v]) => (
-              <li key={oid} className="flex items-center gap-2 text-sm">
-                <button className="truncate text-zinc-300 hover:underline" onClick={() => onSelect(oid)}>
-                  {names.get(oid) ?? oid}
+          <p className="text-xs text-ink-3">Deliberating…</p>
+        )}
+      </Section>
+
+      {/* Desires */}
+      <Section title="Desires · weighted utilities" accent="bg-fuchsia-400">
+        <div className="space-y-2.5">
+          <Meter label="❤️ Survival" value={mind.desires.survival} grad="from-rose-400 via-orange-400 to-rose-500" hint="Driven by hunger and fatigue" />
+          <Meter label="💰 Wealth" value={mind.desires.wealth} grad="from-amber-300 via-yellow-400 to-amber-500" hint="Greed, poverty and perceived inflation" />
+          <Meter label="⭐ Reputation" value={mind.desires.reputation} grad="from-violet-400 via-fuchsia-400 to-violet-500" hint="Temperament + grievances to air" />
+        </div>
+      </Section>
+
+      {/* Beliefs */}
+      <Section title="Beliefs · what they think is true" accent="bg-amber-400">
+        <div className="flex items-center justify-between rounded-xl bg-surface px-3 py-2 ring-1 ring-line">
+          <span className="text-[12px] text-ink-2">🍞 Believed bread price</span>
+          <span className="text-sm font-bold tabular-nums text-ink">
+            {perceived.toFixed(2)}c
+            <span className={`ml-1.5 text-[10px] font-bold ${Math.abs(gap) < 0.1 ? "text-ink-3" : gap > 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+              {Math.abs(gap) < 0.1 ? "≈ accurate" : `${gap > 0 ? "+" : ""}${(gap * 100).toFixed(0)}% vs real`}
+            </span>
+          </span>
+        </div>
+
+        <div className="mt-2.5">
+          <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-ink-3">Known cheats</div>
+          <div className="flex flex-wrap gap-1">
+            {mind.beliefs.known_hoarders.length ? (
+              mind.beliefs.known_hoarders.map((h) => (
+                <button key={h} onClick={() => onSelect(h)} className="pop-in rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-700 ring-1 ring-rose-500/30 hover:underline dark:text-rose-300">
+                  ⚠ {names.get(h) ?? h}
                 </button>
-                <span className={`ml-auto tabular-nums ${v >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                  {v >= 0 ? "+" : ""}
-                  {v.toFixed(2)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              ))
+            ) : (
+              <span className="text-[11px] text-ink-3">Nobody — yet.</span>
+            )}
+          </div>
+        </div>
 
-      <section>
-        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-500">Recent memories</h3>
+        <div className="mt-2.5">
+          <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-ink-3">Active rumors</div>
+          <div className="flex flex-wrap gap-1">
+            {mind.beliefs.active_rumors.length ? (
+              mind.beliefs.active_rumors.map((r) => (
+                <span key={r} className="pop-in rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 ring-1 ring-violet-500/30 dark:text-violet-300">
+                  🤫 “{rumorText.get(r) ?? r}”
+                </span>
+              ))
+            ) : (
+              <span className="text-[11px] text-ink-3">Hasn&apos;t heard any.</span>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-2.5">
+          <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-ink-3">Trust</div>
+          {trust.length === 0 ? (
+            <p className="text-[11px] text-ink-3">Hasn&apos;t formed opinions yet.</p>
+          ) : (
+            <ul className="space-y-1">
+              {trust.map(([oid, v]) => (
+                <li key={oid} className="grid grid-cols-[1fr_96px_40px] items-center gap-2 text-[12px]">
+                  <button className="truncate text-left text-ink-2 hover:underline" onClick={() => onSelect(oid)}>
+                    {names.get(oid) ?? oid}
+                  </button>
+                  {/* Diverging bar around a neutral midpoint */}
+                  <div className="relative h-2 rounded-full bg-surface ring-1 ring-line">
+                    <span className="absolute left-1/2 top-0 h-full w-px bg-ink-3/50" />
+                    <span
+                      className={`absolute top-0 h-full rounded-full ${v >= 0 ? "bg-emerald-500" : "bg-rose-500"}`}
+                      style={v >= 0 ? { left: "50%", width: `${v * 50}%` } : { right: "50%", width: `${-v * 50}%` }}
+                    />
+                  </div>
+                  <span className={`text-right font-bold tabular-nums ${v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                    {v >= 0 ? "+" : ""}
+                    {v.toFixed(2)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </Section>
+
+      {/* Memories */}
+      <Section title="Recent memories" accent="bg-sky-400">
         {!d || d.memories.length === 0 ? (
-          <p className="text-xs text-zinc-500">No memories yet.</p>
+          <p className="text-[11px] text-ink-3">No memories yet.</p>
         ) : (
-          <ul className="space-y-1.5 border-l border-white/10 pl-3">
-            {[...d.memories].reverse().map((m, i) => (
-              <li key={i} className="text-xs leading-snug text-zinc-300">
-                {m}
+          <ul className="space-y-1.5 border-l-2 border-accent/40 pl-3">
+            {[...d.memories].reverse().map((mm, i) => (
+              <li key={`${i}-${mm}`} className="text-[11px] leading-snug text-ink-2">
+                {mm}
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Section>
     </div>
   );
 }
