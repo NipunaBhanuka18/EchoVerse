@@ -47,7 +47,10 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   1. a proximity encounter whose pair is off its **30 s** cooldown (and both agents are off the
      per-agent cooldown), with one decision per encounter (the speaker's);
   2. a market **betrayal** (victim → defector), with its own per-grievance cooldown;
-  3. a God Mode shock, with at most 3 reactors on the smart model.
+  3. a God Mode shock, with at most 3 reactors on the smart model;
+  4. a newly formed trade boycott: exactly **one** news bulletin (the Herald editor, fast model).
+     Added in Phase 3 so the town paper can announce the coalition. Boycotts are bounded by
+     `BOYCOTT_HOURS` plus `BOYCOTT_COOLDOWN_HOURS` per merchant, so this can't become a loop.
 - The silent warm-up pre-roll must never reach cognition (`WorldEngine._warming` guards it).
 - Failures must be visible: the HUD error chip shows `llm_errors` and the redacted `last_error`.
   Never log or stream unredacted exception text that could contain a key.
@@ -62,7 +65,10 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - All randomness in the engine goes through `WorldEngine.rng` (seeded by `SIM_SEED`).
   Never use the module-level `random` or Python's salted `hash()` for decisions. Use `zlib.crc32`.
 - The mock brain is a pure function: the same `Situation` gives the same `AgentDecision`.
-- Wall-clock is used only for cognition cooldowns, through an injectable `clock`. Tests inject a
+- Time travel (`engine/history.py`) checkpoints **both** RNG streams with the world, so a fork replays
+  exactly. A restore resets the gatekeeper's wall-clock cooldowns, which belong to the old timeline.
+  Store immutable log entries by reference. Deep-copy anything the tick mutates.
+- Wall-clock is used only for cognition cooldowns and call latency, through an injectable `clock`. Tests inject a
   fake clock, so two engines with the same seed produce identical worlds (see
   `test_same_seed_same_world`). Live runs are not bit-reproducible.
 
@@ -76,7 +82,14 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   a 6-day headless run reporting the fair/betrayal/deadlock split.
 - `choose_move` always consumes exactly two draws from `WorldEngine.trade_rng`, so branch changes
   don't shift the stream.
-- Trust and rumors live in `AgentState.bdi.beliefs`, the single source of truth.
+- Trust and rumors live in `AgentState.bdi.beliefs`, the single source of truth. `engine/network.py`
+  only *reads* them (it stays pure, like `bdi.py`).
+- Boycott rules (`boycott_verdict`, threshold −0.18, quorum 3, 24 h) and `RUMOR_TRUST_PENALTY` (−0.12 per
+  new believer of a negative rumor) live in `game_theory.py`. A boycotted merchant is skipped in bargaining
+  and gets no commission share. Change these only with a 6-day calibration run per shock.
+- Scenario-only levers stay inert by default: the cartel defect floor applies only at greed ≥ `CARTEL_GREED`
+  (no resident starts there), and `WorldEngine.cartel` is `None` unless the Bread Cartel scenario sets it.
+  Both are checkpointed with the world.
 
 ## 6. Economy invariants
 
@@ -91,20 +104,28 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - The stream hook owns world state. Components are presentational.
 - The canvas renders in `requestAnimationFrame` from refs, so it does not re-render React per frame.
   The static map is pre-baked to an offscreen canvas.
-- Two themes driven by `data-theme` on `<html>` and CSS tokens in `globals.css` (`bg-surface`,
-  `text-ink`, `ring-line`, …). Use the tokens or `dark:` variants and never hard-code one theme's colors.
-  The canvas has its own `PALETTES[theme]`.
+- Two themes driven by `data-theme` on `<html>` and CSS tokens in `globals.css`: **Obsidian & Espresso**
+  (dark) and **Warm Alabaster** (light). Tokens: `bg-surface`, `text-ink`, `ring-line`, `bg-accent`,
+  `text-on-accent`, `font-display`, … Use the tokens or `dark:` variants and never hard-code one theme's colors.
+  The canvas has its own `PALETTES[theme]`, and the backdrop branches per theme.
+- Pointer-reactive visuals write CSS variables from a rAF-throttled listener (see `Backdrop.tsx`), never React state.
+- Endpoint polling goes through `usePolling` (only while the tab or popover is open). Time-travel state
+  lives in `useTimeTravel`. While previewing the past, every panel shows the checkpoint, but the LLM meter stays live.
 - Particle effects go through `useWorldStream().effects` (a ref queue), never React state.
 - Animations use transform/opacity only and must be listed in the `prefers-reduced-motion` block.
 - Charts use one series per chart (no dual axes) and the per-theme `SERIES` in `EconomyChart.tsx`
-  (validated: dark on `#12142a`, light on `#ffffff`; light orange has a contrast WARN, covered by
-  the value label and table view). Each chart has a hover tooltip and a table view.
+  (validated: dark on `#161311`, light on `#ffffff`, all checks PASS). The trust graph uses the
+  diverging `TRUST_COLOR` in `lib/theme.ts` (CVD ΔE ≥ 10), and betrayal edges are also dashed.
+  Each chart has a hover tooltip and a table view. Scrubber markers are shape-coded, not color-only.
+- X-Ray and scenarios are read-through: `/agents/{id}/xray` never mutates the engine
+  (`test_xray_is_read_only`). Scenario choreography lives in `useScenario`, and the backend only does the setup.
 
 ## 8. Testing
 
 - Every engine or economy change ships with a pytest. Required suites: A* (determinism,
   optimality, obstacles), economy math, BDI deliberation, game-theory payoffs and strategy,
-  mock-brain structured output, gatekeeper gating/metering (use a fake Gemini, never the real API),
-  Gemini wire-schema serialization, engine determinism and warm-up, and the API contract.
+  mock-brain structured output, gatekeeper gating/metering/telemetry (use a fake Gemini, never the real API),
+  Gemini wire-schema and thinking-config serialization, engine determinism and warm-up, time-travel
+  restore/fork determinism, boycott verdict and lifecycle, network analytics, and the API contract.
 - `make_engine(clock)` cold-starts for speed. Pass `warmup=True` to test the production pre-roll.
 - `npm run build` must pass (it type-checks).

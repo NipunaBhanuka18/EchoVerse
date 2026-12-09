@@ -1,11 +1,13 @@
 "use client";
 
-import { useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import TelemetryPopover from "./TelemetryPopover";
 import ThemeToggle from "./ThemeToggle";
+import { usePolling } from "@/hooks/usePolling";
 import type { ConnectionState } from "@/hooks/useWorldStream";
 import { api } from "@/lib/api";
 import { fmtClock } from "@/lib/theme";
-import type { WorldSnapshot } from "@/lib/types";
+import type { ScenarioName, WorldSnapshot } from "@/lib/types";
 
 const SPEEDS = [0.5, 1, 2, 4, 8];
 
@@ -16,16 +18,16 @@ function PriceTicker({ icon, label, price, base }: { icon: string; label: string
   const infl = price / base - 1;
   const tone =
     infl > 0.15
-      ? "text-rose-600 dark:text-rose-400 bg-rose-500/10"
+      ? "text-red-700 dark:text-red-300 bg-red-600/10"
       : infl < -0.15
-        ? "text-emerald-700 dark:text-emerald-400 bg-emerald-500/10"
-        : "text-ink-2 bg-surface-2";
+        ? "text-emerald-800 dark:text-emerald-300 bg-emerald-600/10"
+        : "text-ink-2 bg-surface-solid";
   return (
     <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-1.5 ring-1 ring-line tabular-nums">
       <span className="text-base">{icon}</span>
       <div className="leading-tight">
-        <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{label}</div>
-        <div className="font-bold text-ink">{price.toFixed(2)}c</div>
+        <div className="eyebrow !text-[9px] !tracking-[0.16em]">{label}</div>
+        <div className="font-semibold text-ink">{price.toFixed(2)}c</div>
       </div>
       <span className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${tone}`} title="vs. base price">
         {dir === "up" ? "▲" : dir === "down" ? "▼" : "•"} {infl >= 0 ? "+" : ""}
@@ -35,24 +37,100 @@ function PriceTicker({ icon, label, price, base }: { icon: string; label: string
   );
 }
 
-export default function HudBar({ world, status }: { world: WorldSnapshot | null; status: ConnectionState }) {
+const SCENARIOS: { name: ScenarioName; title: string; blurb: string; icon: string }[] = [
+  {
+    name: "bread_cartel",
+    icon: "⛔",
+    title: "The Bread Cartel & Boycott",
+    blurb: "A greedy merchant defects, a rumor spreads, trust collapses, and the town boycotts him.",
+  },
+  {
+    name: "drought_fork",
+    icon: "⑂",
+    title: "Drought Shock & Time-Travel Fork",
+    blurb: "Prices surge in a drought. Rewind, fork reality, and try a Stimulus instead.",
+  },
+];
+
+function ScenarioMenu({ onStart, running }: { onStart: (n: ScenarioName) => void; running: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => ref.current && !ref.current.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className={`rounded-full px-3 py-1 text-[11px] font-bold ring-1 transition hover:-translate-y-0.5 ${running ? "bg-accent text-on-accent ring-transparent" : "bg-ink text-bg ring-transparent"}`}
+      >
+        {running ? "● Scenario running" : "Scenarios"} ▾
+      </button>
+      {open && (
+        <div role="menu" className="popover-in absolute right-0 top-full z-50 mt-2 w-[300px] rounded-2xl border border-line bg-surface-solid p-1.5 shadow-[var(--shadow)]">
+          <div className="eyebrow px-2 pb-1 pt-1.5">1-click guided showcases</div>
+          {SCENARIOS.map((sc) => (
+            <button
+              key={sc.name}
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onStart(sc.name);
+              }}
+              className="flex w-full gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-surface-2"
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">{sc.icon}</span>
+              <span>
+                <span className="font-display block text-[13px] text-ink">{sc.title}</span>
+                <span className="block text-[11px] leading-snug text-ink-3">{sc.blurb}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface HudProps {
+  world: WorldSnapshot | null;
+  status: ConnectionState;
+  onScenario: (n: ScenarioName) => void;
+  scenarioRunning: boolean;
+}
+
+export default function HudBar({ world, status, onScenario, scenarioRunning }: HudProps) {
   const cog = world?.cognition;
   const live = cog?.effective_mode === "gemini";
   const night = world ? world.clock.hour < 6 || world.clock.hour >= 20 : false;
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  const telemetry = usePolling(api.telemetry, open, 2000);
 
   return (
-    <header className="glass relative z-20 mx-3 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-2.5">
+    <header className="glass relative z-30 mx-3 mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl px-4 py-2.5">
       <div className="flex items-center gap-2.5">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 via-violet-500 to-amber-400 text-lg font-black text-white shadow-lg shadow-violet-500/30">
-          ◈
+        <div className="relative grid h-9 w-9 place-items-center overflow-hidden rounded-xl bg-ink text-bg">
+          <span className="absolute -bottom-3 -right-3 h-7 w-7 rounded-full bg-accent" />
+          <span className="font-display relative text-lg italic">E</span>
         </div>
         <div className="leading-tight">
-          <div className="text-[15px] font-extrabold tracking-tight text-ink">
-            Echo<span className="bg-gradient-to-r from-cyan-500 to-violet-500 bg-clip-text text-transparent">Verse</span>
+          <div className="font-display text-[17px] tracking-tight text-ink">
+            Echo<span className="italic text-accent">Verse</span>
           </div>
-          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-ink-3">
+          <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-ink-3">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${status === "live" ? "bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" : status === "connecting" ? "pulse-soft bg-amber-400" : "bg-rose-500"}`}
+              className={`h-1.5 w-1.5 rounded-full ${status === "live" ? "bg-emerald-500" : status === "connecting" ? "pulse-soft bg-amber-500" : "bg-red-600"}`}
             />
             {status}
           </div>
@@ -62,15 +140,16 @@ export default function HudBar({ world, status }: { world: WorldSnapshot | null;
       {world ? (
         <>
           <div className="flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-1.5 font-mono text-sm font-semibold text-ink ring-1 ring-line tabular-nums">
-            <span>{night ? "🌙" : "☀️"}</span>
+            <span>{night ? "☾" : "☼"}</span>
             {fmtClock(world.clock.day, world.clock.hour, world.clock.minute)}
           </div>
           <PriceTicker icon="🍞" label="Bread" price={world.market.prices.bread} base={world.market.base_prices.bread} />
           <PriceTicker icon="💎" label="Ore" price={world.market.prices.ore} base={world.market.base_prices.ore} />
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <ScenarioMenu onStart={onScenario} running={scenarioRunning} />
             <span
-              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ring-1 ${live ? "bg-violet-500/15 text-violet-700 ring-violet-500/40 dark:text-violet-300" : "bg-cyan-500/10 text-cyan-700 ring-cyan-500/30 dark:text-cyan-300"}`}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ring-1 ${live ? "bg-accent/12 text-accent ring-accent/40" : "bg-surface-2 text-ink-2 ring-line"}`}
               title={cog?.fallback_reason ?? (live ? `${cog?.model_fast} / ${cog?.model_smart}` : "Deterministic templates, $0")}
             >
               {live ? "✦" : "◇"} BRAIN: {cog?.effective_mode.toUpperCase()}
@@ -78,19 +157,27 @@ export default function HudBar({ world, status }: { world: WorldSnapshot | null;
             </span>
             {cog && cog.llm_errors > 0 && (
               <span
-                className="pop-in rounded-full bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-700 ring-1 ring-rose-500/40 dark:text-rose-300"
+                className="pop-in rounded-full bg-red-600/12 px-3 py-1 text-[11px] font-bold text-red-700 ring-1 ring-red-600/35 dark:text-red-300"
                 title={cog.last_error ?? "LLM calls are failing; decisions fall back to the mock brain."}
               >
                 ⚠ {cog.llm_errors} LLM error{cog.llm_errors === 1 ? "" : "s"} · using mock
               </span>
             )}
-            <span
-              className="rounded-full bg-surface-2 px-3 py-1 font-mono text-[11px] font-semibold text-ink-2 ring-1 ring-line tabular-nums"
-              title={`Mock decisions: ${cog?.mock_decisions_count} · Tokens in/out: ${cog?.prompt_tokens}/${cog?.output_tokens} · In flight: ${cog?.inflight} · Gated (cooldown/budget): ${cog?.gated_by_cooldown}/${cog?.gated_by_budget} · Errors: ${cog?.llm_errors}`}
-            >
-              Calls: <span className="text-ink">{cog?.llm_calls_count}</span>/{cog?.call_budget} | Est. Cost:{" "}
-              <span className="text-emerald-600 dark:text-emerald-400">${cog?.estimated_cost_usd.toFixed(4)}</span>
-            </span>
+            <div className="relative">
+              <button
+                data-telemetry-trigger
+                onClick={() => setOpen((o) => !o)}
+                aria-expanded={open}
+                aria-haspopup="dialog"
+                className={`rounded-full px-3 py-1 font-mono text-[11px] font-semibold ring-1 tabular-nums transition hover:ring-accent/50 ${open ? "bg-surface-solid text-ink ring-accent/60" : "bg-surface-2 text-ink-2 ring-line"}`}
+                title="Open neural telemetry"
+              >
+                Calls: <span className="text-ink">{cog?.llm_calls_count}</span>/{cog?.call_budget} | Est. Cost:{" "}
+                <span className="text-emerald-800 dark:text-emerald-300">${cog?.estimated_cost_usd.toFixed(4)}</span>
+                <span className="ml-1 text-ink-3">{open ? "▴" : "▾"}</span>
+              </button>
+              {open && cog && <TelemetryPopover report={telemetry.data} meter={cog} error={telemetry.error} onClose={close} />}
+            </div>
 
             <div className="flex items-center gap-0.5 rounded-full bg-surface-2 p-1 ring-1 ring-line">
               <button
@@ -112,7 +199,7 @@ export default function HudBar({ world, status }: { world: WorldSnapshot | null;
                 ))}
               </select>
               <button
-                className="rounded-full px-3 py-1 text-xs font-semibold text-ink-3 transition hover:bg-rose-500/15 hover:text-rose-600 dark:hover:text-rose-300"
+                className="rounded-full px-3 py-1 text-xs font-semibold text-ink-3 transition hover:bg-red-600/12 hover:text-red-700 dark:hover:text-red-300"
                 onClick={() => confirm("Reset the town to day 1?") && api.control("reset")}
               >
                 ↺ Reset

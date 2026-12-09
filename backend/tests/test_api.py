@@ -39,3 +39,39 @@ def test_control():
         assert c.post("/api/v1/control", json={"action": "speed"}).status_code == 422
         assert c.post("/api/v1/control", json={"action": "speed", "speed": 50}).status_code == 422
         assert c.post("/api/v1/control", json={"action": "reset"}).json()["tick"] == 0
+
+
+def test_phase3_endpoints():
+    with client() as c:
+        h = c.get("/api/v1/history").json()
+        assert h["capacity"] == 240 and [f["tick"] for f in h["frames"]] == [0]
+        assert c.get("/api/v1/history/0").json()["clock"]["tick"] == 0
+        assert c.get("/api/v1/history/7").status_code == 404
+        assert c.post("/api/v1/replay/7").status_code == 404
+        ack = c.post("/api/v1/replay/0").json()
+        assert ack["accepted"] and ack["clock"]["tick"] == 0 and ack["discarded_frames"] == 0
+        assert c.get("/api/v1/history").json()["markers"][-1]["kind"] == "fork"
+
+        net = c.get("/api/v1/network").json()
+        assert len(net["nodes"]) == 16 and 0 <= net["polarization"] <= 1
+        assert c.get("/api/v1/network?tick=0").json()["tick"] == 0
+        assert c.get("/api/v1/network?tick=5").status_code == 404
+
+        tel = c.get("/api/v1/telemetry").json()
+        assert tel["calls"] == [] and tel["meter"]["model_fast"] == "gemini-3.5-flash-lite"
+        assert c.get("/api/v1/world").json()["boycotts"] == []
+
+
+def test_polish_endpoints():
+    with client() as c:
+        x = c.get("/api/v1/agents/a01/xray").json()
+        assert x["agent_id"] == "a01" and "utilities" in x
+        assert c.get("/api/v1/agents/zzz/xray").status_code == 404
+        sv = c.get("/api/v1/telemetry").json()["savings"]
+        assert sv["agents"] == 16 and sv["cost_saved_pct"] == 100.0
+        ack = c.post("/api/v1/scenarios/bread_cartel").json()
+        assert ack["focus_agent_id"] == "a09" and len(ack["steps"]) == 4
+        assert c.post("/api/v1/scenarios/drought_fork").json()["fork_tick"] == 0
+        assert c.post("/api/v1/scenarios/nope").status_code == 422
+        rumor = c.get("/api/v1/world").json()["rumors"][-1]
+        assert rumor["subject_id"] == "a09" and rumor["negative"] is True

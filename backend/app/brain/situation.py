@@ -16,7 +16,7 @@ from app.schemas.world import AgentDecision, AgentRole, ShockType, Temperament
 class Situation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: Literal["encounter", "shock", "betrayal"]
+    kind: Literal["encounter", "shock", "betrayal", "boycott"]
     tick: int
     day: int
     hour: int

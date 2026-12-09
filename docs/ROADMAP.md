@@ -25,7 +25,7 @@ Legend: `[x]` done · `[ ]` open
 - [x] Encounter detection (radius 1.15 tiles) with a 30 s per-pair and 8 s per-agent cooldown
 - [x] One decision per encounter (the more talkative resident speaks). The listener reacts deterministically
 - [x] Mock brain: personality × situation templates, CRC32 selection, $0
-- [x] Gemini brain: `google-genai` async, `response_schema=AgentDecision`, re-validation, thinking disabled
+- [x] Gemini brain: `google-genai` async, `response_schema=AgentDecision`, re-validation, minimal thinking
 - [x] Fast/smart model routing (flash-lite for encounters, flash for shocks)
 - [x] Hard call budget, in-flight cap, failure fallback to mock, token and cost metering in the HUD
 - [x] Trust graph updates from `trust_delta` (speaker full, listener half)
@@ -85,12 +85,64 @@ Legend: `[x]` done · `[ ]` open
 - [ ] Policy levers: price ceilings, bread subsidies, treasury-funded public works
 - [ ] Breakfast-rush price spikes (~2× at 10:00 on some days): staggered wake times or merchant inventory buffers
 
-## Phase 3: Persistent Memory & Replay Scrubbing ⏳
+## Phase 3: Time Travel, Trade Coalitions & Editorial UI ✅
+
+**Live Gemini fix**
+- [x] `gemini-2.5-flash-lite` returns 404 for new users. Both tiers now default to `gemini-3.5-flash-lite`
+      (`gemini-3.5-flash`'s free tier is only 20 requests/day). Cost is priced per model, not per tier
+- [x] Gemini 3.x rejects `thinking_budget=0` (400 INVALID_ARGUMENT). The brain sends `thinking_level="minimal"`, asserted
+      offline against the SDK's serialized request body (`test_gemini3_request_uses_thinking_level_not_budget`)
+- [x] Cost defaults updated to Gemini 3.5 list prices (override with `PRICE_*`)
+
+**Time-travel snapshot history & replay** (`engine/history.py`)
+- [x] Hourly checkpoints (agents, runtimes, economy, both RNG streams, logs, rumors, shocks, boycotts) in a 240-hour ring buffer
+- [x] Immutable logs shared by reference. Capture costs ~1–3 ms and ~155 KB per game hour
+- [x] `GET /api/v1/history`, `GET /api/v1/history/{tick}` (read-only past view), `POST /api/v1/replay/{tick}` (fork)
+- [x] Forking discards the abandoned future (checkpoints and markers) and records a `fork` marker
+- [x] Timeline markers for shocks, betrayals, boycotts and forks
+- [x] Tests: hourly capture, ring bound, exact restore, fork determinism, no aliasing, warm-up isolation
+
+**Emergent trade boycotts** (`engine/game_theory.py`)
+- [x] Pure `boycott_verdict`: quorum ≥3 villagers with an opinion, mean trust < −0.18 (tuned from ≥4 / −0.45)
+- [x] 24-game-hour boycott: no bargaining with the merchant, no commission share, ⛔ badge on the canvas
+- [x] Exactly one cognition call per boycott (the Herald's news bulletin, a new `boycott` trigger), plus a 24 h grace period
+- [x] Phase 3 is trajectory-neutral: with no boycott, a 3-day drought run hashes identically to Phase 2
+- [x] Damaging rumors carry a trust payload: subject by name match, deterministic negative-keyword check,
+      −0.12 trust per new believer
+- [x] Calibrated with 6-day runs per shock: boycotts emerge on Day 1 under drought or a whispered rumor, none in a
+      quiet baseline (trade split unchanged), bread recovers to base in every run
+
+**Gossip cascade & trust-network analytics** (`engine/network.py`)
+- [x] `RumorHop` provenance (who told whom, when) recorded on every spread
+- [x] `GET /api/v1/network` (`?tick=` for history): nodes, directed trust edges, betrayal flags, rumor paths,
+      polarization index `4·w⁺·w⁻·mean|t|`, density, warm/cold tie counts
+
+**Editorial UI: Obsidian & Espresso / Warm Alabaster**
+- [x] New token system: obsidian `#0B0A09`, espresso `#161311` / `#1F1A17`, umber borders `#2E2722`, crisp white `#F7F5F0`,
+      terracotta `#D97742`. Alabaster `#F6F3EE` with white cards, warm shadows and espresso ink `#181512`. Serif display type, film grain
+- [x] Interactive backdrop: topographic contours (dark) and Bauhaus paper-cut shapes (light), pointer parallax via CSS vars,
+      swelling with world tension (shocks, boycotts, live thinking)
+- [x] Canvas palettes harmonized to both themes. Boycott badges and warning rings. Frozen historical frames
+- [x] Time-Travel scrubber: bread sparkline, shape-coded markers, keyboard slider, hover tooltip, Back to Live / Resume From Here
+- [x] Network tab (`TrustGraph.tsx`): circular trust graph, green trust and dashed red distrust/betrayal edges, animated
+      rumor pulses, hover focus, layer toggles, stat tiles, table view, gossip cascades
+- [x] Neural Telemetry popover: per-call trigger, latency, tokens, cost, BDI nudge and errors
+- [x] Chart and trust colors re-validated with the dataviz validator on both new surfaces (all checks PASS)
+
+**Demo-readiness polish**
+- [x] **X-Ray: A\* & BDI** canvas mode: live route as a dashed vector path, A\* explored tiles revealed in expansion
+      order, frontier tiles, goal reticle, plus BDI plan and option-utility readout (`/agents/{id}/xray`, read-only, tested)
+- [x] **Guided scenarios** (`Scenarios ▾`): *The Bread Cartel & Boycott* (market cornering, cartel defect floor ≥75% at
+      greed ≥0.95, three-gossip rumor; 12/12 seeded runs boycott within 27 game hours) and *Drought Shock & Time-Travel
+      Fork* (surge, guided rewind, fork, stimulus)
+- [x] Telemetry **cost-savings** metric: engine ticks ($0) vs. gated cognition vs. naive every-tick LLM, as % cost saved
+- [x] Geometric SVG favicon (`app/icon.svg`): no more `/favicon.ico` 404
+- [x] End-to-end browser drive of both scenarios in mock mode: no console errors, no 4xx/5xx responses
+
+## Phase 4: Persistent Memory ⏳
 
 - [ ] Append-only event log (SQLite via `aiosqlite`): ticks, decisions, shocks, posts
-- [ ] Deterministic replay: seed plus logged cognition outputs rebuild any tick exactly
-- [ ] Timeline scrubber in the UI (jump to any game hour, play forward or back)
+- [ ] Persist the checkpoint timeline across restarts. Replay logged cognition outputs exactly
 - [ ] Long-term memory: nightly summarisation of episodic memories (mock template / LLM within budget)
-- [ ] Relationship graph view (trust network, rumor spread paths)
 - [ ] Save/load named worlds. Export a run as JSON
 - [ ] Multi-client spectating with shared God Mode permissions

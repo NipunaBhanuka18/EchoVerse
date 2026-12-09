@@ -35,6 +35,8 @@ class AgentDecisionWire(BaseModel):
         ge=-1.0, le=1.0, description="Change in trust toward the other party (-1..1)."
     )
 
+THINKING_LEVEL = types.ThinkingLevel.MINIMAL
+
 SYSTEM_PROMPT = (
     "You are the inner voice of one resident of EchoVerse, a small simulated town "
     "with a live economy. Stay in character. Reply ONLY with the JSON decision. "
@@ -71,7 +73,11 @@ def build_prompt(s: Situation) -> str:
     if s.kind == "betrayal" and s.partner_name:
         lines.append(f"You were just cheated in a market trade by {s.partner_name}: {s.grievance} "
                      "React in character: accuse them, and decide whether to call them out publicly.")
-    if s.partner_name:
+    if s.kind == "boycott" and s.partner_name:
+        lines.append(f"TOWN NEWS: villagers have declared a trade boycott against the merchant "
+                     f"{s.partner_name}. {s.grievance} Write a short news bulletin about it as "
+                     "`social_post` and a one-line spoken reaction as `dialogue`.")
+    elif s.partner_name:
         lines.append(
             f"You just bumped into {s.partner_name} ({s.partner_role.value if s.partner_role else '?'}); "
             f"your trust in them is {s.trust_in_partner:+.2f}."
@@ -80,6 +86,20 @@ def build_prompt(s: Situation) -> str:
         lines.append(f'You know a rumor they have not heard: "{s.rumor_to_share}". '
                      "Choose action spread_rumor if you want to pass it on.")
     return "\n".join(lines)
+
+
+def build_config() -> types.GenerateContentConfig:
+    """The exact request config sent to Gemini (asserted offline in tests)."""
+    return types.GenerateContentConfig(
+        system_instruction=SYSTEM_PROMPT,
+        response_mime_type="application/json",
+        response_schema=AgentDecisionWire,
+        temperature=0.9,
+        max_output_tokens=256,
+        # Gemini 3.x rejects `thinking_budget=0` (400 INVALID_ARGUMENT); the
+        # cheapest supported setting is the `minimal` thinking level.
+        thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
+    )
 
 
 class GeminiBrain:
@@ -91,16 +111,7 @@ class GeminiBrain:
 
     async def decide(self, s: Situation, model: str) -> LLMReply:
         resp = await self._client.aio.models.generate_content(
-            model=model,
-            contents=build_prompt(s),
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                response_mime_type="application/json",
-                response_schema=AgentDecisionWire,
-                temperature=0.9,
-                max_output_tokens=256,
-                thinking_config=types.ThinkingConfig(thinking_budget=0),
-            ),
+            model=model, contents=build_prompt(s), config=build_config()
         )
         # Never trust the SDK's parse blindly: re-validate against the strict model.
         if isinstance(resp.parsed, AgentDecisionWire):

@@ -10,25 +10,34 @@ Neuro-symbolic split:
   multi-step intentions; repeated Prisoner's Dilemma (`engine/game_theory.py`)
   settles every market trade.
 * **Neural (rare, gated):** the `CognitiveGatekeeper` is asked for words only on
-  proximity encounters, betrayals, and God Mode shocks. Its answers are intents
-  that nudge deliberation — never coordinates or money.
+  proximity encounters, betrayals, God Mode shocks, and the one news bulletin
+  that announces a new trade boycott. Its answers are intents that nudge
+  deliberation — never coordinates or money.
+
+Phase 3: hourly checkpoints feed a time-travel `Timeline` (`engine/history.py`),
+communities boycott merchants they've stopped trusting (`game_theory`), and the
+trust graph is analysed on demand (`engine/network.py`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import logging
 import math
 import random
+import re
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from app.brain.gatekeeper import CognitiveGatekeeper
 from app.brain.situation import CognitionResult, Situation
-from app.engine import bdi, game_theory
+from app.engine import bdi, game_theory, network
 from app.engine.economy import BREAD, TICKS_PER_HOUR, Economy
-from app.engine.map_grid import HOMES, MapGrid, Tile
+from app.engine.history import Checkpoint, Timeline
+from app.engine.map_grid import HOMES, MapGrid, SearchTrace, Tile
 from app.engine.residents import RESIDENTS, ResidentSeed, Schedule
 from app.schemas.world import (
     Activity,
@@ -38,24 +47,32 @@ from app.schemas.world import (
     AgentState,
     BDIState,
     Beliefs,
+    Boycott,
     Clock,
     Conversation,
     DecisionAction,
     Desires,
     Effect,
     GodModeEvent,
+    HistoryFrame,
+    HistoryTimeline,
     MarketPoint,
     Move,
     Personality,
     ResourceType,
     Rumor,
+    RumorHop,
+    ScenarioAck,
     ShockType,
     SocialPost,
     SpeechBubble,
+    TimelineMarker,
     TradeEvent,
     TradeOutcome,
+    TrustNetwork,
     WorldDelta,
     WorldSnapshot,
+    XRayView,
     ZoneName,
 )
 
@@ -81,6 +98,8 @@ ENERGY_AWAKE, ENERGY_WORK, ENERGY_SLEEP = 0.05, 0.08, 0.2
 BREAD_SATIETY = 35.0
 HUNGRY_AT = 60.0
 BUY_QTY = 2
+BOYCOTT_TICKS = game_theory.BOYCOTT_HOURS * TICKS_PER_HOUR
+BOYCOTT_GRACE_TICKS = game_theory.BOYCOTT_COOLDOWN_HOURS * TICKS_PER_HOUR
 
 WORK_ZONE: dict[AgentRole, ZoneName] = {
     AgentRole.FARMER: ZoneName.FARM,
@@ -90,12 +109,24 @@ WORK_ZONE: dict[AgentRole, ZoneName] = {
     AgentRole.JOURNALIST: ZoneName.TOWN_SQUARE,
 }
 
+# Deterministic sentiment check for whispered rumors (no LLM): damaging claims lower trust in their subject.
+NEGATIVE_RUMOR = re.compile(
+    r"hoard|cheat|steal|stole|thie[fv]|poison|goug|ripp?(ed|ing|s)? off|scam|liar|\blie[sd]?\b|fraud|\brob|"
+    r"corrupt|rigg|\bhid(e|es|ing)\b|greed|overcharg|short-chang|crook|swindl|cartel|price[- ]?fix"
+)
+NAME_TITLES = frozenset({"Captain"})
+
 LISTENER_REACTIONS = {
     "warm": ("Ha, true!", "Agreed!", "Good to hear.", "You're right."),
     "cold": ("Hmph.", "If you say so...", "Whatever.", "Not convinced."),
     "rumor": ("No way!", "Really?!", "I must tell someone...", "Is that true?"),
     "defensive": ("That's business.", "Prove it!", "Prices are prices.", "Sore loser."),
 }
+
+
+def clock_at(tick: int) -> Clock:
+    m = START_MINUTE + tick
+    return Clock(tick=tick, day=1 + m // 1440, hour=(m // 60) % 24, minute=m % 60)
 
 
 def in_window(hour: int, start: int, end: int) -> bool:
@@ -138,6 +169,7 @@ class WorldEngine:
         self.grid = MapGrid()
         self.paused = False
         self.speed = 1.0
+        self.lifetime_ticks = 0  # ticks run this process (excl. warm-up); survives resets like the meter
         self._subscribers: set[asyncio.Queue[tuple[str, str]]] = set()
         self._task: asyncio.Task[None] | None = None
         self.reset()
@@ -158,6 +190,10 @@ class WorldEngine:
         self.bubbles: dict[str, SpeechBubble] = {}
         self.rumors: dict[str, Rumor] = {}
         self.shocks: list[ActiveShock] = []
+        self.boycotts: dict[str, Boycott] = {}
+        self._boycott_grace: dict[str, int] = {}  # merchant id → tick a new boycott may form
+        self.cartel: str | None = None  # "Bread Cartel" scenario: this merchant has cornered the bread trade
+        self.timeline = Timeline()
         self._seq = 0
         self._tax_override: float | None = None
         self._adjacent: set[tuple[str, str]] = set()
@@ -176,6 +212,7 @@ class WorldEngine:
         if self.warmup_ticks:
             self._warm_up()
         self.history.append(self._market_point())
+        self.timeline.record(self._capture())  # tick 0: you can always fork back to Day 1
 
     def _warm_up(self) -> None:
         """Run one silent, deterministic day of physics + economy before Day 1.
@@ -212,6 +249,8 @@ class WorldEngine:
         self.trades.clear()
         self.history.clear()
         self.bubbles.clear()
+        self.boycotts.clear()
+        self._boycott_grace.clear()
         self._adjacent = set()
         self._drain_pending()
 
@@ -283,12 +322,13 @@ class WorldEngine:
     # ══ Clock ═════════════════════════════════════════════════════════════════
     @property
     def clock(self) -> Clock:
-        m = START_MINUTE + self.tick
-        return Clock(tick=self.tick, day=1 + m // 1440, hour=(m // 60) % 24, minute=m % 60)
+        return clock_at(self.tick)
 
     # ══ The tick ══════════════════════════════════════════════════════════════
     def step(self) -> None:
         self.tick += 1
+        if not self._warming:
+            self.lifetime_ticks += 1
         clock = self.clock
         hour_changed = clock.minute == 0
 
@@ -304,8 +344,10 @@ class WorldEngine:
             self._act(agent)
             agent.mood = self._mood(agent)
 
+        # A boycotted merchant is cut out of the town's trade: no commission share.
         merchants = [a for a in self.agents.values()
-                     if a.role is AgentRole.MERCHANT and a.activity is Activity.WORKING]
+                     if a.role is AgentRole.MERCHANT and a.activity is Activity.WORKING
+                     and a.id not in self.boycotts]
         pool = self.economy.take_merchant_commission()
         for m in merchants:
             m.wallet += pool / len(merchants)
@@ -322,6 +364,9 @@ class WorldEngine:
             point = self._market_point()
             self.history.append(point)
             self._new_points.append(point)
+            if not self._warming:
+                self._update_boycotts()
+                self.timeline.record(self._capture())
             for a in self.agents.values():
                 rt = self.rt[a.id]
                 if rt.earned >= 0.5:
@@ -397,6 +442,22 @@ class WorldEngine:
                 return self._square_spot(a)
         return None
 
+    def _context(self, a: AgentState, hour: int) -> bdi.Context:
+        rt = self.rt[a.id]
+        sch = rt.schedule
+        price = self.economy.prices[BREAD]
+        return bdi.Context(
+            tick=self.tick,
+            sleep_window=in_window(hour, sch.sleep, sch.wake),
+            on_shift=in_window(hour, sch.work_start, sch.work_end),
+            leisure=in_window(hour, sch.work_end, sch.sleep),
+            has_bread=a.inventory[BREAD] > 0,
+            can_shop=a.wallet >= price and self.tick >= rt.trade_retry_at,
+            bread_price=price,
+            bread_base_price=self.economy.base_prices[BREAD],
+            override=rt.override,
+        )
+
     def _think(self, a: AgentState, hour: int, hour_changed: bool) -> None:
         rt = self.rt[a.id]
         if self.tick < rt.talk_until or self.tick < rt.busy_until:
@@ -425,19 +486,7 @@ class WorldEngine:
 
         if bdi.should_reconsider(mind.intention, mind.desires,
                                  hour_changed=hour_changed, override_changed=override_changed):
-            price = self.economy.prices[BREAD]
-            ctx = bdi.Context(
-                tick=self.tick,
-                sleep_window=in_window(hour, sch.sleep, sch.wake),
-                on_shift=in_window(hour, sch.work_start, sch.work_end),
-                leisure=in_window(hour, sch.work_end, sch.sleep),
-                has_bread=a.inventory[BREAD] > 0,
-                can_shop=a.wallet >= price and self.tick >= rt.trade_retry_at,
-                bread_price=price,
-                bread_base_price=self.economy.base_prices[BREAD],
-                override=rt.override,
-            )
-            fresh = bdi.deliberate(a, mind.desires, ctx)
+            fresh = bdi.deliberate(a, mind.desires, self._context(a, hour))
             cur = mind.intention
             if cur is None or cur.status != "active" or fresh.goal is not cur.goal:
                 mind.intention = fresh
@@ -530,8 +579,12 @@ class WorldEngine:
         hoarders = set(buyer.bdi.beliefs.known_hoarders)
         sellers = [m for m in self.agents.values()
                    if m.role is AgentRole.MERCHANT and m.id != buyer.id
+                   and m.id not in self.boycotts  # villagers refuse to bargain with them
                    and m.activity is not Activity.SLEEPING
                    and self.grid.zone_at((round(m.x), round(m.y))) is ZoneName.MARKET]
+        # A cornered market: while the cartel's stall is open, rivals can't sell bread.
+        if self.cartel and any(m.id == self.cartel for m in sellers):
+            sellers = [m for m in sellers if m.id == self.cartel]
         if not sellers:
             p = e.buy(BREAD, BUY_QTY, buyer.wallet)
             buyer.wallet -= p.cost
@@ -602,6 +655,8 @@ class WorldEngine:
         self._effect("betrayal", victim.id, "⚡ betrayed!")
         self._effect("coins", defector.id, f"+{surplus:.1f}c")
         self._remember(victim, f"{defector.name.split()[0]} cheated me: {grievance}")
+        if not self._warming:
+            self._mark("betrayal", f"{defector.name.split()[0]} cheated {victim.name.split()[0]} ({surplus:.2f}c)")
         # Dramatic moment → the only market event allowed to reach cognition.
         if not self._warming and self.gatekeeper.try_betrayal(victim.id, defector.id):
             self.gatekeeper.submit(self._situation(victim, defector, kind="betrayal", grievance=grievance))
@@ -716,7 +771,8 @@ class WorldEngine:
         if d.action is not DecisionAction.IDLE:
             rt.override, rt.override_until, rt.override_fresh = d.action, self.tick + OVERRIDE_TICKS, True
 
-        listener = self.agents.get(s.partner_id) if s.partner_id else None
+        # A boycott bulletin is a broadcast about the merchant, not a chat with them.
+        listener = self.agents.get(s.partner_id) if s.partner_id and s.kind != "boycott" else None
         reply: str | None = None
         if listener is not None:
             self._adjust_trust(speaker, listener.id, d.trust_delta)
@@ -736,8 +792,8 @@ class WorldEngine:
             self.bubbles[listener.id] = SpeechBubble(agent_id=listener.id, text=reply,
                                                      expires_tick=self.tick + BUBBLE_TICKS - 10)
         else:
-            self._remember(speaker, f'{stamp} · Reacted to {s.shock.value if s.shock else "news"}: "{d.dialogue}"',
-                           stamp=False)
+            topic = s.shock.value if s.shock else "the boycott" if s.kind == "boycott" else "news"
+            self._remember(speaker, f'{stamp} · Reacted to {topic}: "{d.dialogue}"', stamp=False)
 
         self._seq += 1
         convo = Conversation(
@@ -750,12 +806,15 @@ class WorldEngine:
         self.conversations.append(convo)
         self._new_convos.append(convo)
 
-        if d.social_post:
-            kind = ("complaint" if d.action is DecisionAction.COMPLAIN
+        # The boycott bulletin always reaches the feed (it is the town-news announcement).
+        text = d.social_post or (d.dialogue if s.kind == "boycott" else None)
+        if text:
+            kind = ("news" if s.kind == "boycott"
+                    else "complaint" if d.action is DecisionAction.COMPLAIN
                     else "rumor" if d.action is DecisionAction.SPREAD_RUMOR
                     else "news" if speaker.role is AgentRole.JOURNALIST or s.kind == "shock"
                     else "chatter")
-            self._post(speaker.id, speaker.name, speaker.role, d.social_post, kind, res.source)
+            self._post(speaker.id, speaker.name, speaker.role, text, kind, res.source)
 
     def _propagate_rumor(self, speaker: AgentState, listener: AgentState) -> None:
         known = listener.bdi.beliefs.active_rumors
@@ -763,9 +822,28 @@ class WorldEngine:
         if not unknown or self._trust(listener, speaker.id) < -0.3:
             return
         rid = unknown[-1]
-        known.append(rid)
+        self._learn_rumor(listener, rid)
         self.rumors[rid].reach += 1
+        self.rumors[rid].hops.append(RumorHop(source=speaker.id, target=listener.id, tick=self.tick))
         self._effect("rumor", listener.id, "💬 rumor")
+
+    def _learn_rumor(self, a: AgentState, rid: str) -> None:
+        """`a` now believes rumor `rid`; a damaging rumor costs its subject some of `a`'s trust."""
+        a.bdi.beliefs.active_rumors.append(rid)
+        r = self.rumors[rid]
+        if r.negative and r.subject_id and r.subject_id != a.id and r.subject_id in self.agents:
+            self._adjust_trust(a, r.subject_id, game_theory.RUMOR_TRUST_PENALTY)
+
+    def _analyse_rumor(self, text: str) -> tuple[str | None, bool]:
+        """Subject = the resident named earliest in the text (full name or a name part, case-sensitive)."""
+        best: tuple[int, str] | None = None
+        for a in sorted(self.agents.values(), key=lambda x: x.id):
+            parts = [a.name] + [p for p in a.name.split() if len(p) >= 3 and p not in NAME_TITLES]
+            for part in parts:
+                m = re.search(rf"\b{re.escape(part)}\b", text)
+                if m and (best is None or m.start() < best[0]):
+                    best = (m.start(), a.id)
+        return (best[1] if best else None), bool(NEGATIVE_RUMOR.search(text.lower()))
 
     # ══ God Mode ══════════════════════════════════════════════════════════════
     def apply_god_mode(self, ev: GodModeEvent) -> ActiveShock:
@@ -798,12 +876,15 @@ class WorldEngine:
         if ev.type is ShockType.CUSTOM_RUMOR:
             rid = f"r{len(self.rumors) + 1}"
             origin = reactors[0]
-            self.rumors[rid] = Rumor(id=rid, text=ev.message or "", origin_id=origin.id, created_tick=self.tick)
-            origin.bdi.beliefs.active_rumors.append(rid)
+            subject, negative = self._analyse_rumor(ev.message or "")
+            self.rumors[rid] = Rumor(id=rid, text=ev.message or "", origin_id=origin.id, created_tick=self.tick,
+                                     subject_id=subject, negative=negative)
+            self._learn_rumor(origin, rid)
             self._remember(origin, f'A voice whispered: "{ev.message}"')
             self._effect("rumor", origin.id, "🤫 whisper")
 
         self._post("god", "The Heavens", None, shock.label, "system", "engine")
+        self._mark("shock", shock.label)
         self._refresh_shocks()
         for a in reactors:
             self.gatekeeper.submit(
@@ -844,6 +925,227 @@ class WorldEngine:
         else:
             e.tax_rate, self._tax_override = 0.05, None
 
+    # ══ Emergent trade boycotts ═══════════════════════════════════════════════
+    def _update_boycotts(self) -> None:
+        """Hourly: lift expired boycotts, then let the community judge each merchant."""
+        for mid, b in list(self.boycotts.items()):
+            if self.tick >= b.expires_tick:
+                del self.boycotts[mid]
+                self._boycott_grace[mid] = self.tick + BOYCOTT_GRACE_TICKS
+                self._post("council", "Town Council", None,
+                           f"The boycott of {b.merchant_name} is over. Trade resumes.", "system", "engine")
+        villagers = [a for a in self.agents.values() if a.role is not AgentRole.MERCHANT]
+        for m in sorted(self.agents.values(), key=lambda a: a.id):
+            if m.role is not AgentRole.MERCHANT or m.id in self.boycotts:
+                continue
+            if self.tick < self._boycott_grace.get(m.id, 0):
+                continue
+            opinions = [v.bdi.beliefs.trust_scores[m.id] for v in villagers if m.id in v.bdi.beliefs.trust_scores]
+            verdict = game_theory.boycott_verdict(opinions)
+            if verdict.boycott:
+                self._start_boycott(m, verdict)
+
+    def _start_boycott(self, merchant: AgentState, verdict: game_theory.BoycottVerdict) -> None:
+        b = Boycott(merchant_id=merchant.id, merchant_name=merchant.name, started_tick=self.tick,
+                    expires_tick=self.tick + BOYCOTT_TICKS, avg_trust=verdict.avg_trust,
+                    supporters=verdict.voters)
+        self.boycotts[merchant.id] = b
+        if self.cartel == merchant.id:
+            self.cartel = None  # the coalition breaks the cartel's grip on the market
+        first = merchant.name.split()[0]
+        self._post("council", "Town Council", None,
+                   f"TRADE BOYCOTT: {verdict.voters} villagers refuse to trade with {merchant.name} "
+                   f"for {game_theory.BOYCOTT_HOURS}h (community trust {verdict.avg_trust:+.2f}).",
+                   "system", "engine")
+        self._mark("boycott", f"Boycott of {first} ({verdict.avg_trust:+.2f})")
+        self._effect("boycott", merchant.id, "⛔ boycotted")
+        self._remember(merchant, f"The whole town is boycotting my stall (trust {verdict.avg_trust:+.2f}).")
+        # Exactly one cognition request per boycott: the Herald's news bulletin.
+        reporter = next((a for a in sorted(self.agents.values(), key=lambda a: a.id)
+                         if a.role is AgentRole.JOURNALIST), None)
+        if reporter is not None:
+            self.gatekeeper.submit(self._situation(
+                reporter, merchant, kind="boycott",
+                grievance=f"{verdict.voters} villagers distrust {merchant.name} "
+                          f"(average trust {verdict.avg_trust:+.2f}) after repeated market betrayals.",
+            ))
+
+    # ══ Time travel ═══════════════════════════════════════════════════════════
+    def _mark(self, kind: str, label: str) -> None:
+        c = self.clock
+        self.timeline.mark(TimelineMarker(tick=self.tick, day=c.day, hour=c.hour, kind=kind,  # type: ignore[arg-type]
+                                          label=label[:120]))
+
+    def _mean_trust(self) -> float:
+        vals = [t for a in self.agents.values() for t in a.bdi.beliefs.trust_scores.values()]
+        return round(sum(vals) / len(vals), 4) if vals else 0.0
+
+    def _capture(self) -> Checkpoint:
+        """Everything needed to resume this exact moment (see `engine/history.py`)."""
+        c = self.clock
+        frame = HistoryFrame(
+            tick=self.tick, day=c.day, hour=c.hour,
+            bread_price=round(self.economy.prices[BREAD], 3), gdp=round(self.economy.gdp_24h, 2),
+            gini=self.history[-1].gini if self.history else 0.0,
+            mean_trust=self._mean_trust(), boycotts=len(self.boycotts),
+        )
+        state = {
+            "agents": {k: a.model_copy(deep=True) for k, a in self.agents.items()},
+            "rt": copy.deepcopy(self.rt),
+            "economy": copy.deepcopy(self.economy),
+            "rng": self.rng.getstate(),
+            "trade_rng": self.trade_rng.getstate(),
+            "trade_memory": {k: deque(v, maxlen=v.maxlen) for k, v in self.trade_memory.items()},
+            # Immutable log entries are shared by reference.
+            "history": tuple(self.history),
+            "posts": tuple(self.posts),
+            "conversations": tuple(self.conversations),
+            "trades": tuple(self.trades),
+            "bubbles": dict(self.bubbles),
+            "rumors": {k: r.model_copy(deep=True) for k, r in self.rumors.items()},
+            "shocks": tuple(self.shocks),
+            "boycotts": dict(self.boycotts),
+            "boycott_grace": dict(self._boycott_grace),
+            "cartel": self.cartel,
+            "seq": self._seq,
+            "tax_override": self._tax_override,
+            "adjacent": frozenset(self._adjacent),
+        }
+        return Checkpoint(tick=self.tick, frame=frame, state=state)
+
+    def restore(self, tick: int) -> int | None:
+        """Fork reality from the checkpoint at `tick`. Returns the number of
+        future checkpoints discarded, or None if there is no such checkpoint."""
+        cp = self.timeline.get(tick)
+        if cp is None:
+            return None
+        st = cp.state
+        self.tick = cp.tick
+        self.agents = {k: a.model_copy(deep=True) for k, a in st["agents"].items()}
+        self.rt = copy.deepcopy(st["rt"])
+        self.economy = copy.deepcopy(st["economy"])
+        self.rng.setstate(st["rng"])
+        self.trade_rng.setstate(st["trade_rng"])
+        self.trade_memory = {k: deque(v, maxlen=v.maxlen) for k, v in st["trade_memory"].items()}
+        self.history = deque(st["history"], maxlen=MAX_HISTORY)
+        self.posts = deque(st["posts"], maxlen=MAX_POSTS)
+        self.conversations = deque(st["conversations"], maxlen=MAX_LOG)
+        self.trades = deque(st["trades"], maxlen=MAX_LOG)
+        self.bubbles = dict(st["bubbles"])
+        self.rumors = {k: r.model_copy(deep=True) for k, r in st["rumors"].items()}
+        self.shocks = list(st["shocks"])
+        self.boycotts = dict(st["boycotts"])
+        self._boycott_grace = dict(st["boycott_grace"])
+        self.cartel = st["cartel"]
+        self._seq = st["seq"]
+        self._tax_override = st["tax_override"]
+        self._adjacent = set(st["adjacent"])
+        self._drain_pending()
+        self.gatekeeper.reset_cooldowns()  # wall-clock cooldowns from another timeline are meaningless
+        dropped = self.timeline.truncate_after(cp.tick)
+        c = self.clock
+        self._mark("fork", f"Forked from Day {c.day} {c.hour:02d}:00")
+        self.paused = False
+        return dropped
+
+    def history_timeline(self) -> HistoryTimeline:
+        return self.timeline.to_schema(self.tick)
+
+    def snapshot_at(self, tick: int) -> WorldSnapshot | None:
+        """A read-only view of a past checkpoint (for scrubbing)."""
+        cp = self.timeline.get(tick)
+        if cp is None:
+            return None
+        st = cp.state
+        return self._build_snapshot(
+            tick=cp.tick, paused=True, agents=st["agents"].values(), economy=st["economy"],
+            history=st["history"], posts=st["posts"], conversations=st["conversations"], trades=st["trades"],
+            bubbles=st["bubbles"].values(), rumors=st["rumors"].values(), shocks=st["shocks"],
+            boycotts=st["boycotts"].values(),
+        )
+
+    # ══ X-Ray: classical internals of one agent ═══════════════════════════════
+    def xray(self, agent_id: str) -> XRayView | None:
+        """The agent's live A* route plus a re-plan trace from where it stands now
+        (explored + frontier tiles), and its current BDI option utilities. Read-only."""
+        a = self.agents.get(agent_id)
+        if a is None:
+            return None
+        rt = self.rt[agent_id]
+        here = (round(a.x), round(a.y))
+        moving = rt.goal is not None and bool(rt.path)
+        trace = self.grid.astar_trace(here, rt.goal) if moving and rt.goal else SearchTrace([], [], [])
+        path = [here, *rt.path] if moving else []
+        return XRayView(
+            agent_id=a.id, tick=self.tick, position=(round(a.x, 3), round(a.y, 3)),
+            goal=rt.goal if moving else None, path=path, explored=trace.explored, frontier=trace.frontier,
+            path_cost=round(self.grid.path_cost(path), 2) if path else 0.0,
+            intention=a.bdi.intention.model_copy() if a.bdi.intention else None,
+            utilities={g: round(u, 3) for g, u in
+                       bdi.option_utilities(a, a.bdi.desires, self._context(a, self.clock.hour)).items()},
+        )
+
+    # ══ Guided scenarios ══════════════════════════════════════════════════════
+    def run_scenario(self, name: str) -> ScenarioAck:
+        if name == "bread_cartel":
+            m = self.agents["a09"]  # Cyrus Vantablack, the town's biggest stall
+            m.personality.greed = 0.98
+            self.cartel = m.id
+            self._remember(m, "Cornered the bread market. Every customer pays extra now.")
+            self._post("council", "Town Council", None,
+                       f"{m.name} has bought out the bread supply: his stall is the only one selling.",
+                       "system", "engine")
+            self.apply_god_mode(GodModeEvent(
+                type=ShockType.CUSTOM_RUMOR, target_agent_id="a04",
+                message=f"{m.name} is hoarding bread and gouging every customer.",
+            ))
+            # The town's other gossips overhear it too, so the story saturates the village quickly.
+            rid = next(reversed(self.rumors))
+            for gossip in ("a14", "a16"):  # Wes Marlow (guard), Felix Moreau (Herald gossip column)
+                g = self.agents[gossip]
+                if rid not in g.bdi.beliefs.active_rumors:
+                    self._learn_rumor(g, rid)
+                    self.rumors[rid].reach += 1
+                    self.rumors[rid].hops.append(RumorHop(source="a04", target=gossip, tick=self.tick))
+                    self._effect("rumor", gossip, "💬 overheard")
+            return ScenarioAck(
+                name="bread_cartel", title="The Bread Cartel & Boycott", focus_agent_id=m.id,
+                started_tick=self.tick,
+                steps=[
+                    f"{m.name.split()[0]} corners the bread market (rivals can't sell) and his greed is set to 0.98,"
+                    " so he DEFECTs in most trades.",
+                    "A hoarding rumor about him reaches the town's three gossips (Pip, Wes, Felix).",
+                    "Each betrayal (−0.25) and each new rumor holder (−0.12) lowers trust in him.",
+                    "When ≥3 villagers average below −0.18, the town declares a Trade Boycott.",
+                ],
+            )
+        if name == "drought_fork":
+            fork = max((t for t in self.timeline.ticks if t <= self.tick), default=None)
+            self.apply_god_mode(GodModeEvent(type=ShockType.DROUGHT))
+            return ScenarioAck(
+                name="drought_fork", title="Drought Shock & Time-Travel Fork", started_tick=self.tick,
+                fork_tick=fork,
+                steps=[
+                    "A drought halves farm output for two game days. Watch bread prices surge.",
+                    "Then scrub back to the hour before the drought and Resume From Here.",
+                    "In the forked timeline, send a Stimulus instead and compare.",
+                ],
+            )
+        raise ValueError(f"unknown scenario {name!r}")
+
+    # ══ Social network analytics ══════════════════════════════════════════════
+    def network(self, tick: int | None = None) -> TrustNetwork | None:
+        """The live trust graph, or the graph as it stood at a past checkpoint."""
+        if tick is None:
+            return network.build_network(list(self.agents.values()), list(self.rumors.values()),
+                                         set(self.boycotts), self.tick)
+        cp = self.timeline.get(tick)
+        if cp is None:
+            return None
+        st = cp.state
+        return network.build_network(list(st["agents"].values()), list(st["rumors"].values()),
+                                     set(st["boycotts"]), cp.tick)
+
     # ══ Helpers ═══════════════════════════════════════════════════════════════
     def _remember(self, a: AgentState, text: str, *, stamp: bool = True) -> None:
         if stamp:
@@ -875,19 +1177,32 @@ class WorldEngine:
 
     # ══ Views & streaming ═════════════════════════════════════════════════════
     def snapshot(self) -> WorldSnapshot:
+        return self._build_snapshot(
+            tick=self.tick, paused=self.paused, agents=self.agents.values(), economy=self.economy,
+            history=self.history, posts=self.posts, conversations=self.conversations, trades=self.trades,
+            bubbles=self.bubbles.values(), rumors=self.rumors.values(), shocks=self.shocks,
+            boycotts=self.boycotts.values(),
+        )
+
+    def _build_snapshot(self, *, tick: int, paused: bool, agents: Iterable[AgentState], economy: Economy,
+                        history: Iterable[MarketPoint], posts: Iterable[SocialPost],
+                        conversations: Iterable[Conversation], trades: Iterable[TradeEvent],
+                        bubbles: Iterable[SpeechBubble], rumors: Iterable[Rumor],
+                        shocks: Iterable[ActiveShock], boycotts: Iterable[Boycott]) -> WorldSnapshot:
         return WorldSnapshot(
-            clock=self.clock,
-            paused=self.paused,
+            clock=clock_at(tick),
+            paused=paused,
             speed=self.speed,
-            agents=[a.model_copy(deep=True) for a in self.agents.values()],
-            market=self.economy.to_schema(),
-            history=list(self.history),
-            posts=list(self.posts)[-60:],
-            conversations=list(self.conversations)[-60:],
-            trades=list(self.trades)[-60:],
-            bubbles=list(self.bubbles.values()),
-            rumors=list(self.rumors.values()),
-            active_shocks=list(self.shocks),
+            agents=[a.model_copy(deep=True) for a in agents],
+            market=economy.to_schema(),
+            history=list(history),
+            posts=list(posts)[-60:],
+            conversations=list(conversations)[-60:],
+            trades=list(trades)[-60:],
+            bubbles=list(bubbles),
+            rumors=[r.model_copy(deep=True) for r in rumors],
+            active_shocks=list(shocks),
+            boycotts=list(boycotts),
             cognition=self.gatekeeper.meter(),
         )
 
@@ -915,6 +1230,7 @@ class WorldEngine:
             bubbles=list(self.bubbles.values()),
             rumors=list(self.rumors.values()),
             active_shocks=list(self.shocks),
+            boycotts=list(self.boycotts.values()),
             cognition=self.gatekeeper.meter(),
         )
         self._drain_pending()

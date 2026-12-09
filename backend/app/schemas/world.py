@@ -239,7 +239,7 @@ class Conversation(Strict):
     day: int
     hour: int
     minute: int
-    kind: Literal["encounter", "shock", "betrayal"]
+    kind: Literal["encounter", "shock", "betrayal", "boycott"]
     speaker_id: str
     speaker_name: str
     speaker_role: AgentRole
@@ -280,7 +280,7 @@ class TradeEvent(Strict):
 class Effect(Strict):
     """Ephemeral visual cue for the canvas particle system."""
 
-    kind: Literal["coins", "spend", "hunger", "trade_fair", "betrayal", "deadlock", "rumor"]
+    kind: Literal["coins", "spend", "hunger", "trade_fair", "betrayal", "deadlock", "rumor", "boycott"]
     agent_id: str
     label: str
 
@@ -291,12 +291,34 @@ class SpeechBubble(Strict):
     expires_tick: int
 
 
+class RumorHop(Strict):
+    """One edge of a gossip cascade: `source` told `target` at `tick`."""
+
+    source: str
+    target: str
+    tick: int
+
+
 class Rumor(Strict):
     id: str
     text: str
     origin_id: str
     created_tick: int
     reach: int = 1
+    hops: list[RumorHop] = Field(default_factory=list)
+    subject_id: str | None = Field(default=None, description="Resident the rumor is about (name match).")
+    negative: bool = Field(default=False, description="Damaging rumor: each new holder trusts the subject less.")
+
+
+class Boycott(Strict):
+    """An emergent trade boycott: villagers refuse to bargain with a merchant."""
+
+    merchant_id: str
+    merchant_name: str
+    started_tick: int
+    expires_tick: int
+    avg_trust: float = Field(description="Community trust in the merchant when the boycott formed.")
+    supporters: int = Field(description="Villagers whose opinion formed the verdict.")
 
 
 # ── God Mode ──────────────────────────────────────────────────────────────────
@@ -371,6 +393,153 @@ class CognitionMeter(Strict):
     last_error: str | None = Field(default=None, description="Most recent LLM failure (redacted, truncated).")
 
 
+class LLMCallRecord(Strict):
+    """One live Gemini call, for the Neural Telemetry popover."""
+
+    id: int
+    tick: int
+    day: int
+    hour: int
+    trigger: Literal["encounter", "shock", "betrayal", "boycott"]
+    speaker_id: str
+    speaker_name: str
+    partner_name: str | None
+    model: str
+    tier: Literal["fast", "smart"]
+    status: Literal["ok", "error"]
+    latency_ms: float
+    prompt_tokens: int
+    output_tokens: int
+    cost_usd: float
+    action: DecisionAction | None = None
+    trust_delta: float | None = None
+    nudged_goal: IntentionGoal | None = Field(
+        default=None, description="BDI option that receives OVERRIDE_BONUS (None = no nudge)."
+    )
+    error: str | None = Field(default=None, description="Redacted failure reason.")
+
+
+class CostComparison(Strict):
+    """Gated cognition vs. a naive agent loop that calls an LLM for every agent on every tick."""
+
+    engine_ticks: int = Field(description="Deterministic ticks run this process ($0 each).")
+    agents: int
+    naive_calls: int = Field(description="engine_ticks × agents.")
+    naive_cost_usd: float
+    per_call_usd: float
+    per_call_basis: Literal["measured", "reference"]
+    cognition_requests: int = Field(description="Gated requests (live calls + mock decisions).")
+    live_calls: int
+    actual_cost_usd: float
+    calls_avoided_pct: float
+    cost_saved_pct: float
+
+
+class TelemetryReport(Strict):
+    meter: CognitionMeter
+    calls: list[LLMCallRecord]
+    savings: CostComparison
+
+
+# ── X-Ray (A* + BDI internals for one agent) ──────────────────────────────────
+class XRayView(Strict):
+    agent_id: str
+    tick: int
+    position: tuple[float, float]
+    goal: tuple[int, int] | None
+    path: list[tuple[int, int]] = Field(description="Remaining A* route the agent is following.")
+    explored: list[tuple[int, int]] = Field(description="Tiles A* expanded (in order) to plan that route.")
+    frontier: list[tuple[int, int]] = Field(description="Tiles still queued when the goal was reached.")
+    path_cost: float
+    intention: Intention | None
+    utilities: dict[IntentionGoal, float] = Field(description="BDI option utilities right now.")
+
+
+# ── Guided scenarios ──────────────────────────────────────────────────────────
+class ScenarioAck(Strict):
+    name: Literal["bread_cartel", "drought_fork"]
+    title: str
+    focus_agent_id: str | None = None
+    started_tick: int
+    fork_tick: int | None = Field(default=None, description="Checkpoint just before the scenario's shock.")
+    steps: list[str]
+
+
+# ── Time travel ───────────────────────────────────────────────────────────────
+class HistoryFrame(Strict):
+    """Compact summary of one hourly checkpoint (the scrubber's data points)."""
+
+    tick: int
+    day: int
+    hour: int
+    bread_price: float
+    gdp: float
+    gini: float
+    mean_trust: float
+    boycotts: int
+
+
+class TimelineMarker(Strict):
+    tick: int
+    day: int
+    hour: int
+    kind: Literal["shock", "betrayal", "boycott", "fork"]
+    label: str
+
+
+class HistoryTimeline(Strict):
+    live_tick: int
+    capacity: int
+    frames: list[HistoryFrame]
+    markers: list[TimelineMarker]
+
+
+class ReplayAck(Strict):
+    accepted: bool
+    clock: Clock
+    discarded_frames: int = Field(description="Checkpoints from the abandoned future that were dropped.")
+
+
+# ── Social network analytics ──────────────────────────────────────────────────
+class NetworkNode(Strict):
+    id: str
+    name: str
+    role: AgentRole
+    reputation: float = Field(description="Mean trust others hold in this agent (0 if unknown).")
+    trusted_by: int
+    distrusted_by: int
+    rumors_known: int
+    rumors_relayed: int
+    boycotted: bool
+
+
+class NetworkEdge(Strict):
+    source: str
+    target: str
+    trust: float = Field(ge=-1.0, le=1.0)
+    betrayal: bool = Field(description="`source` remembers `target` cheating them.")
+
+
+class RumorPath(Strict):
+    rumor_id: str
+    text: str
+    origin_id: str
+    holders: list[str]
+    hops: list[RumorHop]
+
+
+class TrustNetwork(Strict):
+    tick: int
+    nodes: list[NetworkNode]
+    edges: list[NetworkEdge]
+    rumor_paths: list[RumorPath]
+    mean_trust: float
+    polarization: float = Field(ge=0, le=1, description="4·w⁺·w⁻ × mean|trust|: 0 = consensus, 1 = split town.")
+    density: float = Field(ge=0, le=1)
+    positive_edges: int
+    negative_edges: int
+
+
 # ── World stream ──────────────────────────────────────────────────────────────
 class Clock(Strict):
     tick: int
@@ -392,6 +561,7 @@ class WorldSnapshot(Strict):
     bubbles: list[SpeechBubble]
     rumors: list[Rumor]
     active_shocks: list[ActiveShock]
+    boycotts: list[Boycott]
     cognition: CognitionMeter
 
 
@@ -409,4 +579,5 @@ class WorldDelta(Strict):
     bubbles: list[SpeechBubble]
     rumors: list[Rumor]
     active_shocks: list[ActiveShock]
+    boycotts: list[Boycott]
     cognition: CognitionMeter

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
@@ -15,9 +16,15 @@ from app.schemas.world import (
     AgentState,
     ControlCommand,
     GodModeEvent,
+    HistoryTimeline,
+    ReplayAck,
+    ScenarioAck,
     ShockType,
+    TelemetryReport,
     TownMap,
+    TrustNetwork,
     WorldSnapshot,
+    XRayView,
 )
 
 router = APIRouter()
@@ -122,3 +129,62 @@ async def control(cmd: ControlCommand, engine: WorldEngine = Depends(get_engine)
             return ControlAck(paused=engine.paused, speed=engine.speed, tick=engine.tick)
     engine.broadcast_delta()
     return ControlAck(paused=engine.paused, speed=engine.speed, tick=engine.tick)
+
+
+# ── Phase 3: time travel, network analytics, neural telemetry ────────────────
+@router.get("/api/v1/history", response_model=HistoryTimeline)
+async def history(engine: WorldEngine = Depends(get_engine)) -> HistoryTimeline:
+    """Hourly checkpoints (up to 240) plus event markers for the scrubber."""
+    return engine.history_timeline()
+
+
+@router.get("/api/v1/history/{tick}", response_model=WorldSnapshot)
+async def history_at(tick: int, engine: WorldEngine = Depends(get_engine)) -> WorldSnapshot:
+    """Inspect the world exactly as it was at a past checkpoint (read-only)."""
+    snap = engine.snapshot_at(tick)
+    if snap is None:
+        raise HTTPException(404, f"no checkpoint at tick {tick}")
+    return snap
+
+
+@router.post("/api/v1/replay/{tick}", response_model=ReplayAck)
+async def replay(tick: int, engine: WorldEngine = Depends(get_engine)) -> ReplayAck:
+    """Fork reality: restore the checkpoint at `tick`, drop the abandoned future, resume."""
+    dropped = engine.restore(tick)
+    if dropped is None:
+        raise HTTPException(404, f"no checkpoint at tick {tick}")
+    engine.broadcast_snapshot()
+    return ReplayAck(accepted=True, clock=engine.clock, discarded_frames=dropped)
+
+
+@router.get("/api/v1/network", response_model=TrustNetwork)
+async def trust_network(tick: int | None = None, engine: WorldEngine = Depends(get_engine)) -> TrustNetwork:
+    """Live social-graph analytics, or `?tick=` for a past checkpoint."""
+    net = engine.network(tick)
+    if net is None:
+        raise HTTPException(404, f"no checkpoint at tick {tick}")
+    return net
+
+
+@router.get("/api/v1/telemetry", response_model=TelemetryReport)
+async def telemetry(engine: WorldEngine = Depends(get_engine)) -> TelemetryReport:
+    """Recent live Gemini calls (latency, tokens, trigger, BDI nudge) + the meter."""
+    return engine.gatekeeper.telemetry(engine_ticks=engine.lifetime_ticks, agents=len(engine.agents))
+
+
+@router.get("/api/v1/agents/{agent_id}/xray", response_model=XRayView)
+async def xray(agent_id: str, engine: WorldEngine = Depends(get_engine)) -> XRayView:
+    """A* route + explored/frontier tiles + BDI utilities for one agent (read-only)."""
+    view = engine.xray(agent_id)
+    if view is None:
+        raise HTTPException(404, f"unknown agent {agent_id!r}")
+    return view
+
+
+@router.post("/api/v1/scenarios/{name}", response_model=ScenarioAck)
+async def scenario(name: Literal["bread_cartel", "drought_fork"],
+                   engine: WorldEngine = Depends(get_engine)) -> ScenarioAck:
+    """Guided showcase: deterministic setup on the live world (the UI choreographs the rest)."""
+    ack = engine.run_scenario(name)
+    engine.broadcast_delta()
+    return ack

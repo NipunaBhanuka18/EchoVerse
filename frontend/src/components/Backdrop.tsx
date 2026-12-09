@@ -1,56 +1,218 @@
 "use client";
 
+import { useEffect, useMemo, useRef } from "react";
 import { useTheme } from "@/hooks/useTheme";
 
 /**
- * Abstract animated geometry behind every panel. Transform/opacity-only CSS
- * animations (GPU-composited, no layout), disabled under prefers-reduced-motion.
+ * Editorial backdrop behind every panel.
+ *
+ * Dark  — topographic contour lines + organic shapes on obsidian.
+ * Light — Bauhaus paper-cut geometry (clay, sand, sage, ochre) on alabaster.
+ *
+ * Interaction without React re-renders: pointer position is written to CSS
+ * variables (--mx/--my in [-1, 1]) from a rAF-throttled listener, and each
+ * layer translates by a different depth (parallax). `tension` (0..1, from
+ * world state) swells the contours and warms the accent layer. Everything is
+ * transform/opacity only and disabled under prefers-reduced-motion.
  */
-export default function Backdrop() {
+
+const VB_W = 1600;
+const VB_H = 900;
+
+interface Hill {
+  cx: number;
+  cy: number;
+  levels: number;
+  step: number;
+  seed: number;
+}
+
+const HILLS: Hill[] = [
+  { cx: 250, cy: 230, levels: 10, step: 34, seed: 1.3 },
+  { cx: 1390, cy: 730, levels: 12, step: 36, seed: 4.1 },
+  { cx: 1210, cy: 110, levels: 6, step: 30, seed: 2.2 },
+  { cx: 560, cy: 860, levels: 5, step: 40, seed: 5.6 },
+];
+
+/** A smooth, closed, organically wobbling ring (deterministic → SSR-safe). */
+function contourPath(cx: number, cy: number, r: number, seed: number): string {
+  const n = 40;
+  const pts: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    const k = 1 + 0.09 * Math.sin(3 * t + seed) + 0.05 * Math.sin(5 * t + seed * 1.7) + 0.035 * Math.sin(2 * t - seed * 0.6);
+    pts.push([cx + Math.cos(t) * r * k, cy + Math.sin(t) * r * k * 0.8]);
+  }
+  const mid = (a: [number, number], b: [number, number]) => `${((a[0] + b[0]) / 2).toFixed(1)},${((a[1] + b[1]) / 2).toFixed(1)}`;
+  let d = `M${mid(pts[n - 1], pts[0])}`;
+  for (let i = 0; i < n; i++) d += `Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mid(pts[i], pts[(i + 1) % n])}`;
+  return `${d}Z`;
+}
+
+function useContours() {
+  return useMemo(
+    () =>
+      HILLS.flatMap((h, hi) =>
+        Array.from({ length: h.levels }, (_, i) => ({
+          key: `${hi}-${i}`,
+          d: contourPath(h.cx, h.cy, h.step * (i + 1), h.seed + i * 0.35),
+          index: i,
+          major: i % 4 === 3,
+        })),
+      ),
+    [],
+  );
+}
+
+const depth = (px: number) => ({
+  transform: `translate3d(calc(var(--mx, 0) * ${px}px), calc(var(--my, 0) * ${px * 0.7}px), 0)`,
+  transition: "transform 1.4s cubic-bezier(.2,.8,.2,1)",
+});
+
+export default function Backdrop({ tension = 0 }: { tension?: number }) {
   const { theme } = useTheme();
+  const root = useRef<HTMLDivElement>(null);
+  const contours = useContours();
+  const t = Math.max(0, Math.min(1, tension));
+
+  useEffect(() => {
+    let raf = 0;
+    let x = 0;
+    let y = 0;
+    const onMove = (e: PointerEvent) => {
+      x = (e.clientX / window.innerWidth) * 2 - 1;
+      y = (e.clientY / window.innerHeight) * 2 - 1;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        root.current?.style.setProperty("--mx", x.toFixed(3));
+        root.current?.style.setProperty("--my", y.toFixed(3));
+      });
+    };
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+
   return (
-    <div aria-hidden className="pointer-events-none fixed inset-0 -z-0 overflow-hidden">
+    <div ref={root} aria-hidden className="pointer-events-none fixed inset-0 -z-0 overflow-hidden">
       {theme === "dark" ? (
         <>
-          {/* Neon mesh blobs */}
-          <div className="drift-a absolute -left-[10%] -top-[15%] h-[55vh] w-[55vh] rounded-full bg-cyan-500/20 blur-[90px]" />
-          <div className="drift-b absolute right-[-8%] top-[20%] h-[60vh] w-[60vh] rounded-full bg-violet-600/25 blur-[100px]" />
-          <div className="drift-a absolute bottom-[-20%] left-[30%] h-[50vh] w-[50vh] rounded-full bg-amber-400/10 blur-[110px] [animation-delay:-14s]" />
-          {/* Fine geometric grid */}
-          <svg className="absolute inset-0 h-full w-full opacity-[0.07]">
-            <defs>
-              <pattern id="grid-dark" width="44" height="44" patternUnits="userSpaceOnUse">
-                <path d="M44 0H0V44" fill="none" stroke="#a5b4fc" strokeWidth="0.6" />
-              </pattern>
-            </defs>
-            <rect width="100%" height="100%" fill="url(#grid-dark)" />
-          </svg>
-          <svg className="spin-slow absolute -right-24 -bottom-24 h-[420px] w-[420px] opacity-20" viewBox="0 0 200 200">
-            <polygon points="100,10 178,55 178,145 100,190 22,145 22,55" fill="none" stroke="#22d3ee" strokeWidth="0.8" />
-            <polygon points="100,40 152,70 152,130 100,160 48,130 48,70" fill="none" stroke="#a78bfa" strokeWidth="0.8" />
-          </svg>
+          {/* Warm light pooling on obsidian */}
+          <div className="parallax absolute inset-0" style={depth(-10)}>
+            <div
+              className="drift-a absolute -left-[12%] -top-[18%] h-[60vh] w-[60vh] rounded-full bg-[#d97742] blur-[120px]"
+              style={{ opacity: 0.07 + t * 0.1, transition: "opacity 1.2s ease" }}
+            />
+            <div className="drift-b absolute right-[-10%] bottom-[-20%] h-[70vh] w-[70vh] rounded-full bg-[#7a5338] opacity-[0.12] blur-[130px]" />
+          </div>
+
+          {/* Topographic contours */}
+          <div className="parallax absolute inset-0" style={depth(14)}>
+            <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
+              <g
+                className="contour-breathe"
+                style={{ transformOrigin: "50% 50%", transformBox: "fill-box" }}
+              >
+                <g style={{ transform: `scale(${1 + t * 0.05})`, transformOrigin: "800px 450px", transition: "transform 2s ease" }}>
+                  {contours.map((c) => (
+                    <path
+                      key={c.key}
+                      d={c.d}
+                      fill="none"
+                      stroke={c.major ? "#d97742" : "#b89272"}
+                      strokeOpacity={c.major ? 0.2 + t * 0.15 : 0.085}
+                      strokeWidth={c.major ? 1.1 : 0.8}
+                    />
+                  ))}
+                </g>
+              </g>
+              {/* Survey marks at the summits */}
+              {HILLS.map((h, i) => (
+                <g key={i} stroke="#f7f5f0" strokeOpacity="0.18" strokeWidth="1">
+                  <line x1={h.cx - 7} y1={h.cy} x2={h.cx + 7} y2={h.cy} />
+                  <line x1={h.cx} y1={h.cy - 7} x2={h.cx} y2={h.cy + 7} />
+                </g>
+              ))}
+            </svg>
+          </div>
+
+          {/* Organic geometry */}
+          <div className="parallax absolute inset-0" style={depth(28)}>
+            <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
+              <g className="spin-slow" style={{ transformOrigin: "1450px 180px" }}>
+                <circle cx="1450" cy="180" r="120" fill="none" stroke="#b89272" strokeOpacity="0.16" strokeDasharray="2 7" />
+              </g>
+              <path d="M90 760 C 190 640, 330 700, 360 820 S 230 960, 90 760 Z" fill="#1f1a17" fillOpacity="0.85" />
+              <path d="M90 760 C 190 640, 330 700, 360 820" fill="none" stroke="#d97742" strokeOpacity="0.35" />
+              <circle cx="760" cy="70" r="5" fill="#d97742" fillOpacity={0.4 + t * 0.4} />
+              <circle cx="1530" cy="560" r="3" fill="#f7f5f0" fillOpacity="0.3" />
+            </svg>
+          </div>
         </>
       ) : (
         <>
-          <div className="drift-b absolute -left-[8%] top-[-12%] h-[48vh] w-[48vh] rounded-full bg-sky-300/30 blur-[80px]" />
-          <div className="drift-a absolute right-[-6%] bottom-[-10%] h-[52vh] w-[52vh] rounded-full bg-rose-300/25 blur-[90px]" />
-          <svg className="absolute inset-0 h-full w-full opacity-[0.5]" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
-            <g className="drift-a" style={{ transformOrigin: "200px 700px" }}>
-              <circle cx="200" cy="720" r="70" fill="#fde68a" opacity="0.55" />
-            </g>
-            <g className="drift-b" style={{ transformOrigin: "1380px 160px" }}>
-              <rect x="1320" y="100" width="120" height="120" rx="26" fill="#c4b5fd" opacity="0.45" transform="rotate(18 1380 160)" />
-            </g>
-            <g className="drift-a" style={{ transformOrigin: "820px 80px", animationDelay: "-9s" }}>
-              <polygon points="820,20 880,130 760,130" fill="#99f6e4" opacity="0.5" />
-            </g>
-            <g className="drift-b" style={{ transformOrigin: "1480px 760px", animationDelay: "-20s" }}>
-              <circle cx="1480" cy="760" r="46" fill="none" stroke="#fb7185" strokeWidth="10" opacity="0.35" />
-            </g>
-            <g className="spin-slow" style={{ transformOrigin: "90px 120px" }}>
-              <rect x="50" y="80" width="80" height="80" rx="8" fill="none" stroke="#38bdf8" strokeWidth="6" opacity="0.3" />
-            </g>
-          </svg>
+          {/* Faint contour paper */}
+          <div className="parallax absolute inset-0" style={depth(8)}>
+            <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
+              <g style={{ transform: `scale(${1 + t * 0.04})`, transformOrigin: "800px 450px", transition: "transform 2s ease" }}>
+                {contours.map((c) => (
+                  <path key={c.key} d={c.d} fill="none" stroke="#181512" strokeOpacity={c.major ? 0.07 : 0.035} strokeWidth="0.9" />
+                ))}
+              </g>
+            </svg>
+          </div>
+
+          {/* Bauhaus paper-cut shapes */}
+          <div className="parallax absolute inset-0" style={depth(22)}>
+            <svg
+              className="h-full w-full"
+              viewBox={`0 0 ${VB_W} ${VB_H}`}
+              preserveAspectRatio="xMidYMid slice"
+              style={{ filter: "drop-shadow(0 8px 12px rgba(90,60,30,0.14))" }}
+            >
+              {/* clay half-disc, bottom-left */}
+              <path d="M-40 900 A 300 300 0 0 1 560 900 Z" fill="#c9785d" fillOpacity="0.5" />
+              {/* sand sun, top-right */}
+              <circle cx="1530" cy="70" r="210" fill="#e3cfa8" fillOpacity="0.7" />
+              {/* sage quarter, bottom-right */}
+              <path d="M1600 900 L1600 600 A 300 300 0 0 0 1300 900 Z" fill="#a7b596" fillOpacity="0.6" />
+              {/* ochre dot + espresso ring */}
+              <g className="drift-b" style={{ transformOrigin: "120px 160px" }}>
+                <circle cx="120" cy="160" r="46" fill="#d9a441" fillOpacity="0.7" />
+              </g>
+              <circle cx="1430" cy="250" r="70" fill="none" stroke="#181512" strokeOpacity="0.5" strokeWidth="1.2" />
+              {/* striped paper strip */}
+              <g transform="rotate(-18 820 60)" fillOpacity="0.5">
+                {Array.from({ length: 7 }, (_, i) => (
+                  <rect key={i} x={760 + i * 18} y={20} width={8} height={90} fill="#c9785d" />
+                ))}
+              </g>
+              {/* dot grid */}
+              <g fill="#181512" fillOpacity="0.16">
+                {Array.from({ length: 30 }, (_, i) => (
+                  <circle key={i} cx={1180 + (i % 6) * 18} cy={720 + Math.floor(i / 6) * 18} r="1.6" />
+                ))}
+              </g>
+            </svg>
+          </div>
+
+          {/* Accent tile that reacts to tension */}
+          <div className="parallax absolute inset-0" style={depth(36)}>
+            <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
+              <g
+                style={{
+                  transform: `rotate(${12 + t * 30}deg)`,
+                  transformOrigin: "300px 560px",
+                  transition: "transform 1.8s cubic-bezier(.34,1.56,.64,1)",
+                }}
+              >
+                <rect x="270" y="530" width="60" height="60" fill="#b8562a" fillOpacity={0.18 + t * 0.35} />
+              </g>
+            </svg>
+          </div>
         </>
       )}
     </div>

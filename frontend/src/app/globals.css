@@ -7,47 +7,57 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  /* Sunlit Isometric Paper */
-  --bg: #f8f7f4;
-  --surface: rgba(255, 255, 255, 0.92);
+  /* Warm Alabaster, Crisp White & Earth Tones */
+  --bg: #f6f3ee;
+  --surface: rgba(255, 255, 255, 0.94);
   --surface-solid: #ffffff;
-  --surface-2: #f3f1ec;
-  --line: rgba(28, 27, 41, 0.09);
-  --ink: #1c1b29;
-  --ink-2: #555468;
-  --ink-3: #8b8a9c;
-  --accent: #0891b2;
-  --accent-2: #7c3aed;
-  --accent-3: #d97706;
-  --shadow: 0 1px 2px rgba(28, 27, 41, 0.04), 0 12px 32px -14px rgba(124, 58, 237, 0.22),
-    0 8px 24px -16px rgba(8, 145, 178, 0.25);
+  --surface-2: #f8f5f0;
+  --line: rgba(24, 21, 18, 0.1);
+  --ink: #181512;
+  --ink-2: #574e46;
+  --ink-3: #8e8378;
+  --accent: #b8562a; /* terracotta, 4.7:1 on white */
+  --accent-2: #6f7f5c; /* sage */
+  --accent-3: #b7862c; /* ochre */
+  --on-accent: #ffffff;
+  --clay: #c9785d;
+  --sand: #e3cfa8;
+  --sage: #a7b596;
+  --ochre: #d9a441;
+  --shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 18px 40px -22px rgba(90, 60, 30, 0.32),
+    0 6px 14px -10px rgba(90, 60, 30, 0.16);
   --glow: none;
-  --series-bread: #257de0;
-  --series-gdp: #f47230;
-  --chart-grid: rgba(28, 27, 41, 0.07);
-  --chart-axis: #6b6a7c;
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --chart-grid: rgba(24, 21, 18, 0.07);
+  --chart-axis: #7a6f65;
+  --grain-opacity: 0.045;
 }
 
 [data-theme="dark"] {
   color-scheme: dark;
-  /* Midnight Neon Studio */
-  --bg: #090a14;
-  --surface: rgba(20, 22, 42, 0.58);
-  --surface-solid: #12142a;
-  --surface-2: rgba(255, 255, 255, 0.045);
-  --line: rgba(160, 170, 255, 0.11);
-  --ink: #eef0ff;
-  --ink-2: #a9adcc;
-  --ink-3: #6d7194;
-  --accent: #22d3ee;
-  --accent-2: #a78bfa;
-  --accent-3: #fbbf24;
-  --shadow: 0 10px 40px -12px rgba(0, 0, 0, 0.6);
-  --glow: 0 0 0 1px rgba(34, 211, 238, 0.15), 0 0 24px -4px rgba(34, 211, 238, 0.35);
-  --series-bread: #338ced;
-  --series-gdp: #e76624;
-  --chart-grid: rgba(255, 255, 255, 0.06);
-  --chart-axis: #9c9c9c;
+  /* Obsidian, Espresso & Crisp White */
+  --bg: #0b0a09;
+  --surface: rgba(22, 19, 17, 0.9);
+  --surface-solid: #161311;
+  --surface-2: #1f1a17;
+  --line: #2e2722;
+  --ink: #f7f5f0;
+  --ink-2: #c9c0b4;
+  --ink-3: #8c8177;
+  --accent: #d97742; /* terracotta / amber highlight */
+  --accent-2: #b89272; /* bronze */
+  --accent-3: #e0b25c; /* amber */
+  --on-accent: #0b0a09;
+  --clay: #9a5a43;
+  --sand: #5c4a36;
+  --sage: #4f5b45;
+  --ochre: #a77a2d;
+  --shadow: 0 1px 0 rgba(0, 0, 0, 0.4), 0 22px 48px -24px rgba(0, 0, 0, 0.85);
+  --glow: 0 0 0 1px rgba(217, 119, 66, 0.22), 0 0 28px -8px rgba(217, 119, 66, 0.35);
+  --highlight: inset 0 1px 0 rgba(247, 245, 240, 0.04);
+  --chart-grid: rgba(247, 245, 240, 0.06);
+  --chart-axis: #9a8f84;
+  --grain-opacity: 0.06;
 }
 
 @theme inline {
@@ -62,6 +72,12 @@
   --color-accent: var(--accent);
   --color-accent-2: var(--accent-2);
   --color-accent-3: var(--accent-3);
+  --color-on-accent: var(--on-accent);
+  --color-clay: var(--clay);
+  --color-sand: var(--sand);
+  --color-sage: var(--sage);
+  --color-ochre: var(--ochre);
+  --font-display: "Fraunces", "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
 }
 
 html,
@@ -72,24 +88,48 @@ body {
   transition: background-color 0.5s ease, color 0.3s ease;
 }
 
-/* Frosted card used by every panel. */
+/* Tactile paper/film grain (static SVG noise; no animation). */
+body::after {
+  content: "";
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  opacity: var(--grain-opacity);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+/* Elevated card used by every panel (name kept for continuity). */
 .glass {
   background: var(--surface);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow);
-  backdrop-filter: blur(24px) saturate(1.4);
-  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: var(--highlight), var(--shadow);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
 }
 .glow-ring {
   box-shadow: var(--glow), var(--shadow);
 }
+/* Editorial small-caps eyebrow label. */
+.eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--ink-3) 50%, transparent) transparent;
+  scrollbar-color: color-mix(in srgb, var(--ink-3) 45%, transparent) transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-/* ── Motion ───────────────────────────────────────────────────────────────── */
+/* ── Motion (transform / opacity only) ────────────────────────────────────── */
 /* Spring entrance: overshoots slightly, like a Framer Motion spring. */
 @keyframes spring-in {
   0% {
@@ -144,10 +184,10 @@ body {
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
   33% {
-    transform: translate3d(6vw, -4vh, 0) rotate(40deg) scale(1.08);
+    transform: translate3d(3vw, -2vh, 0) rotate(8deg) scale(1.04);
   }
   66% {
-    transform: translate3d(-4vw, 5vh, 0) rotate(-20deg) scale(0.95);
+    transform: translate3d(-2vw, 3vh, 0) rotate(-5deg) scale(0.98);
   }
 }
 @keyframes drift-b {
@@ -156,7 +196,7 @@ body {
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
   50% {
-    transform: translate3d(-7vw, -6vh, 0) rotate(-60deg);
+    transform: translate3d(-3vw, -2vh, 0) rotate(-10deg);
   }
 }
 @keyframes spin-slow {
@@ -164,14 +204,26 @@ body {
     transform: rotate(360deg);
   }
 }
+@keyframes contour-breathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+  50% {
+    transform: scale(1.035) rotate(1.5deg);
+  }
+}
 .drift-a {
-  animation: drift-a 38s ease-in-out infinite;
+  animation: drift-a 48s ease-in-out infinite;
 }
 .drift-b {
-  animation: drift-b 46s ease-in-out infinite;
+  animation: drift-b 56s ease-in-out infinite;
 }
 .spin-slow {
-  animation: spin-slow 90s linear infinite;
+  animation: spin-slow 140s linear infinite;
+}
+.contour-breathe {
+  animation: contour-breathe 26s ease-in-out infinite;
 }
 
 @keyframes shimmer-bar {
@@ -200,15 +252,61 @@ body {
   animation: pulse-soft 1.6s ease-in-out infinite;
 }
 
+/* A rumor pulse travelling along a network edge: start/end come from CSS vars. */
+@keyframes rumor-travel {
+  0% {
+    transform: translate(var(--x0), var(--y0)) scale(0.6);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(var(--x1), var(--y1)) scale(1);
+    opacity: 0;
+  }
+}
+.rumor-travel {
+  animation: rumor-travel 2.4s ease-in-out infinite;
+}
+
+@keyframes popover-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.popover-in {
+  transform-origin: top right;
+  animation: popover-in 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spring-in,
   .pop-in,
   .drift-a,
   .drift-b,
   .spin-slow,
+  .contour-breathe,
   .typing-dot,
   .bar-shimmer,
-  .pulse-soft {
+  .pulse-soft,
+  .rumor-travel,
+  .popover-in {
     animation: none !important;
+  }
+  .rumor-travel {
+    opacity: 0 !important;
+  }
+  .parallax {
+    transform: none !important;
+    transition: none !important;
   }
 }

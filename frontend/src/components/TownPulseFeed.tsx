@@ -18,22 +18,22 @@ type Item =
   | { type: "trade"; key: string; tick: number; seq: number; data: TradeEvent };
 
 const POST_KIND: Record<SocialPost["kind"], string> = {
-  chatter: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-  complaint: "bg-rose-500/12 text-rose-700 dark:text-rose-300",
-  rumor: "bg-violet-500/12 text-violet-700 dark:text-violet-300",
-  news: "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300",
-  system: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  chatter: "bg-stone-500/12 text-stone-700 dark:text-stone-300",
+  complaint: "bg-red-600/12 text-red-700 dark:text-red-300",
+  rumor: "bg-fuchsia-900/10 text-fuchsia-900 dark:bg-fuchsia-300/10 dark:text-fuchsia-200",
+  news: "bg-teal-600/12 text-teal-800 dark:text-teal-300",
+  system: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
 };
 
 function Avatar({ name, role, size = 32 }: { name: string; role: AgentRole | null; size?: number }) {
   return (
     <span
-      className="grid shrink-0 place-items-center rounded-full font-black text-[#0b0c18] shadow-sm ring-2 ring-[var(--surface-solid)]"
+      className="grid shrink-0 place-items-center rounded-full font-black text-[#181512] shadow-sm ring-2 ring-[var(--surface-solid)]"
       style={{
         width: size,
         height: size,
         fontSize: size * 0.42,
-        background: role ? `linear-gradient(160deg, #fff 0%, ${ROLE_COLOR[role]} 35%)` : "linear-gradient(135deg,#fbbf24,#f43f5e)",
+        background: role ? `linear-gradient(160deg, #fff 0%, ${ROLE_COLOR[role]} 35%)` : "linear-gradient(135deg,#e0b25c,#d97742)",
       }}
     >
       {role ? name[0] : "⚡"}
@@ -53,7 +53,7 @@ function MoodPill({ mood }: { mood: string }) {
 function TrustBadge({ delta, betrayal }: { delta: number; betrayal?: boolean }) {
   if (betrayal || delta <= -0.2) {
     return (
-      <span className="pop-in rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-black text-rose-600 ring-1 ring-rose-500/30 dark:text-rose-300">
+      <span className="pop-in rounded-full bg-red-600/12 px-2 py-0.5 text-[10px] font-black text-red-700 ring-1 ring-red-600/30 dark:text-red-300">
         {delta.toFixed(2)} Betrayal!
       </span>
     );
@@ -78,20 +78,22 @@ const Stamp = ({ day, hour, minute }: { day: number; hour: number; minute: numbe
 function ChatCard({ c, onSelect }: { c: Conversation; onSelect: (id: string) => void }) {
   const tag =
     c.kind === "betrayal"
-      ? { t: "⚡ Accusation", cls: "bg-rose-500/12 text-rose-700 dark:text-rose-300" }
+      ? { t: "⚡ Accusation", cls: "bg-red-600/12 text-red-700 dark:text-red-300" }
+      : c.kind === "boycott"
+        ? { t: "⛔ Boycott news", cls: "bg-orange-600/12 text-orange-800 dark:text-orange-300" }
       : c.kind === "shock"
         ? { t: "📢 Shock reaction", cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300" }
         : c.action === "spread_rumor"
-          ? { t: "🤫 Gossip", cls: "bg-violet-500/12 text-violet-700 dark:text-violet-300" }
-          : { t: "💬 Chat", cls: "bg-sky-500/12 text-sky-700 dark:text-sky-300" };
+          ? { t: "🤫 Gossip", cls: "bg-fuchsia-900/10 text-fuchsia-900 dark:bg-fuchsia-300/10 dark:text-fuchsia-200" }
+          : { t: "💬 Chat", cls: "bg-stone-500/12 text-stone-700 dark:text-stone-300" };
   return (
-    <article className={`spring-in rounded-2xl bg-surface-2 p-3 ring-1 ${c.kind === "betrayal" ? "ring-rose-500/30" : "ring-line"}`}>
+    <article className={`spring-in rounded-2xl bg-surface-2 p-3 ring-1 ${c.kind === "betrayal" ? "ring-red-600/30" : c.kind === "boycott" ? "ring-accent/40" : "ring-line"}`}>
       <header className="mb-2 flex flex-wrap items-center gap-1.5">
         <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${tag.cls}`}>{tag.t}</span>
         <MoodPill mood={c.speaker_mood} />
         {c.listener_id && <TrustBadge delta={c.trust_delta} betrayal={c.kind === "betrayal"} />}
         {c.source === "gemini" && (
-          <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">✦ Gemini</span>
+          <span className="rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-bold text-accent">✦ Gemini</span>
         )}
         <span className="ml-auto">
           <Stamp day={c.day} hour={c.hour} minute={c.minute} />
@@ -214,7 +216,7 @@ function PostCard({ p, onSelect }: { p: SocialPost; onSelect: (id: string) => vo
       <p className="mt-1.5 pl-[38px] text-[13px] leading-snug text-ink">{p.content}</p>
       <div className="mt-1 flex items-center gap-2 pl-[38px]">
         <Stamp day={p.day} hour={p.hour} minute={p.minute} />
-        {p.source === "gemini" && <span className="text-[10px] font-bold text-violet-600 dark:text-violet-400">✦ Gemini</span>}
+        {p.source === "gemini" && <span className="text-[10px] font-bold text-accent">✦ Gemini</span>}
       </div>
     </article>
   );
@@ -224,21 +226,21 @@ function Thinking({ ids, agents }: { ids: string[]; agents: AgentState[] }) {
   if (!ids.length) return null;
   const who = ids.map((id) => agents.find((a) => a.id === id)).filter(Boolean) as AgentState[];
   return (
-    <div className="spring-in flex items-center gap-2 rounded-2xl bg-violet-500/10 px-3 py-2 ring-1 ring-violet-500/30">
+    <div className="spring-in flex items-center gap-2 rounded-2xl bg-accent/10 px-3 py-2 ring-1 ring-accent/30">
       <div className="flex -space-x-2">
         {who.slice(0, 3).map((a) => (
           <Avatar key={a.id} name={a.name} role={a.role} size={24} />
         ))}
       </div>
-      <span className="text-[12px] font-semibold text-violet-700 dark:text-violet-300">
+      <span className="text-[12px] font-semibold text-accent">
         {who.map((a) => a.name.split(" ")[0]).join(", ")} {who.length > 1 ? "are" : "is"} thinking
       </span>
       <span className="flex gap-0.5">
         {[0, 1, 2].map((i) => (
-          <span key={i} className="typing-dot h-1.5 w-1.5 rounded-full bg-violet-500" style={{ animationDelay: `${i * 0.15}s` }} />
+          <span key={i} className="typing-dot h-1.5 w-1.5 rounded-full bg-accent" style={{ animationDelay: `${i * 0.15}s` }} />
         ))}
       </span>
-      <span className="ml-auto text-[10px] font-bold text-violet-600 dark:text-violet-400">✦ Gemini</span>
+      <span className="ml-auto text-[10px] font-bold text-accent">✦ Gemini</span>
     </div>
   );
 }
@@ -271,7 +273,7 @@ export default function TownPulseFeed({ posts, conversations, trades, agents, th
         case "trades":
           return it.type === "trade" || (it.type === "chat" && it.data.kind === "betrayal");
         case "shocks":
-          return (it.type === "post" && (it.data.kind === "system" || it.data.kind === "news")) || (it.type === "chat" && it.data.kind === "shock");
+          return (it.type === "post" && (it.data.kind === "system" || it.data.kind === "news")) || (it.type === "chat" && (it.data.kind === "shock" || it.data.kind === "boycott"));
         default:
           return true;
       }
@@ -296,7 +298,7 @@ export default function TownPulseFeed({ posts, conversations, trades, agents, th
           <button
             key={f.id}
             onClick={() => setFilter(f.id)}
-            className={`rounded-full px-3 py-1 text-[12px] font-bold ring-1 transition ${filter === f.id ? "bg-gradient-to-r from-cyan-500 to-violet-500 text-white ring-transparent shadow-md shadow-violet-500/25" : "bg-surface-2 text-ink-2 ring-line hover:text-ink"}`}
+            className={`rounded-full px-3 py-1 text-[12px] font-bold ring-1 transition ${filter === f.id ? "bg-ink text-bg ring-transparent shadow-md" : "bg-surface-2 text-ink-2 ring-line hover:text-ink"}`}
           >
             {f.icon} {f.label}
           </button>

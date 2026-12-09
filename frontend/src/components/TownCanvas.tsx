@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { Theme } from "@/hooks/useTheme";
 import type { MotionFrames } from "@/hooks/useWorldStream";
 import { ROLE_COLOR, ROLE_GLYPH } from "@/lib/theme";
-import type { AgentState, Effect, SpeechBubble, TownMap, ZoneName } from "@/lib/types";
+import type { AgentState, Effect, SpeechBubble, TownMap, XRayView, ZoneName } from "@/lib/types";
 
 // ── Palettes ─────────────────────────────────────────────────────────────────
 interface Palette {
@@ -38,80 +38,89 @@ interface Palette {
   nightMax: number;
   bubble: string;
   bubbleInk: string;
+  xrayExplored: [number, number, number];
+  xrayFrontier: string;
+  xrayPath: string;
 }
 
 const PALETTES: Record<Theme, Palette> = {
-  // Midnight Neon Studio
+  // Obsidian, Espresso & Crisp White
   dark: {
     terrain: {
-      g: "#10231e", r: "#1e2138", w: "#0c2f55", t: "#10231e", k: "#10231e",
-      F: "#1d3a1c", M: "#221a3d", K: "#35192d", S: "#16294a", R: "#151831", h: "#151831",
+      g: "#15120f", r: "#231d19", w: "#0f2226", t: "#15120f", k: "#15120f",
+      F: "#211b12", M: "#1d1817", K: "#271b15", S: "#1e1a16", R: "#191513", h: "#191513",
     },
-    checker: "rgba(255,255,255,0.022)",
-    roadMark: "rgba(34,211,238,0.22)",
-    water: "#0c2f55",
-    waterShine: "rgba(125,211,252,0.45)",
-    soil: "rgba(0,0,0,0.25)",
-    wheat: "#a3c33a",
-    wheatHead: "#facc15",
-    crystal: ["#a78bfa", "#22d3ee"],
-    sparkle: "#e0f2fe",
-    stall: ["#fb7185", "#2dd4bf"],
-    counter: "#4c2a3f",
-    fountain: "#3b4a72",
-    fountainWater: "#38bdf8",
-    ripple: "rgba(125,211,252,0.55)",
-    tree: ["#14532d", "#22c55e"],
-    rock: "#4b4f6b",
-    wall: "#2b2f52",
-    roofs: ["#f472b6", "#a78bfa", "#38bdf8", "#fb923c"],
-    windowDay: "#64748b",
-    door: "#1e1b4b",
-    zoneLine: "rgba(167,139,250,0.22)",
-    labelBg: "rgba(9,10,20,0.72)",
-    labelInk: "#e0e7ff",
-    agentRing: "#090a14",
-    shadow: "rgba(0,0,0,0.45)",
-    night: [5, 6, 30],
+    checker: "rgba(247,245,240,0.02)",
+    roadMark: "rgba(217,119,66,0.3)",
+    water: "#0f2226",
+    waterShine: "rgba(190,215,208,0.42)",
+    soil: "rgba(0,0,0,0.3)",
+    wheat: "#a89a4a",
+    wheatHead: "#e0b25c",
+    crystal: ["#d97742", "#e9d8b4"],
+    sparkle: "#fff6e5",
+    stall: ["#b9533a", "#e8dcc6"],
+    counter: "#3a2a20",
+    fountain: "#3a322c",
+    fountainWater: "#2c5a5d",
+    ripple: "rgba(222,236,230,0.5)",
+    tree: ["#232f1e", "#4c6440"],
+    rock: "#4a403a",
+    wall: "#2e2620",
+    roofs: ["#9a5a43", "#7a5338", "#a77a2d", "#5d6b52"],
+    windowDay: "#4a4038",
+    door: "#110e0c",
+    zoneLine: "rgba(184,146,114,0.26)",
+    labelBg: "rgba(11,10,9,0.8)",
+    labelInk: "#f7f5f0",
+    agentRing: "#0b0a09",
+    shadow: "rgba(0,0,0,0.5)",
+    night: [6, 5, 4],
     nightMax: 0.5,
-    bubble: "#fffdf7",
-    bubbleInk: "#111827",
+    bubble: "#f7f5f0",
+    bubbleInk: "#181512",
+    xrayExplored: [184, 146, 114],
+    xrayFrontier: "#e0b25c",
+    xrayPath: "#d97742",
   },
-  // Sunlit Isometric Paper
+  // Warm Alabaster, Crisp White & Earth Tones
   light: {
     terrain: {
-      g: "#d4ecc4", r: "#ebe5d6", w: "#a5d8f3", t: "#d4ecc4", k: "#d4ecc4",
-      F: "#bfe6a5", M: "#dccdf5", K: "#ffd8c9", S: "#d3e8fc", R: "#f3eee4", h: "#f3eee4",
+      g: "#e3e4d2", r: "#efe8db", w: "#bcd5d1", t: "#e3e4d2", k: "#e3e4d2",
+      F: "#ecdfbd", M: "#e4dbd1", K: "#f4e2d4", S: "#eee8de", R: "#f7f2ea", h: "#f7f2ea",
     },
-    checker: "rgba(255,255,255,0.28)",
-    roadMark: "rgba(120,100,70,0.22)",
-    water: "#a5d8f3",
-    waterShine: "rgba(255,255,255,0.75)",
+    checker: "rgba(255,255,255,0.3)",
+    roadMark: "rgba(120,90,60,0.25)",
+    water: "#bcd5d1",
+    waterShine: "rgba(255,255,255,0.8)",
     soil: "rgba(120,90,40,0.16)",
-    wheat: "#65a30d",
-    wheatHead: "#eab308",
-    crystal: ["#8b5cf6", "#06b6d4"],
+    wheat: "#9a8a3a",
+    wheatHead: "#c99a3b",
+    crystal: ["#c9785d", "#d9a441"],
     sparkle: "#ffffff",
-    stall: ["#fb7185", "#ffffff"],
-    counter: "#c2836b",
-    fountain: "#cbd5e1",
-    fountainWater: "#60a5fa",
-    ripple: "rgba(255,255,255,0.85)",
-    tree: ["#4ade80", "#86efac"],
-    rock: "#a8a29e",
-    wall: "#fff7ea",
-    roofs: ["#f97362", "#f59e0b", "#a78bfa", "#38bdf8"],
-    windowDay: "#bae6fd",
-    door: "#a16207",
-    zoneLine: "rgba(28,27,41,0.10)",
-    labelBg: "rgba(255,255,255,0.88)",
-    labelInk: "#1c1b29",
+    stall: ["#c9785d", "#ffffff"],
+    counter: "#a8836a",
+    fountain: "#d6cdbf",
+    fountainWater: "#8fb5b0",
+    ripple: "rgba(255,255,255,0.9)",
+    tree: ["#8fa37a", "#b5c49f"],
+    rock: "#b3a899",
+    wall: "#fffaf2",
+    roofs: ["#c9785d", "#d9a441", "#7f9070", "#a8836a"],
+    windowDay: "#d7e2df",
+    door: "#7a5338",
+    zoneLine: "rgba(24,21,18,0.12)",
+    labelBg: "rgba(255,255,255,0.92)",
+    labelInk: "#181512",
     agentRing: "#ffffff",
-    shadow: "rgba(60,40,90,0.22)",
-    night: [40, 30, 90],
-    nightMax: 0.32,
+    shadow: "rgba(90,60,30,0.2)",
+    night: [30, 22, 14],
+    nightMax: 0.3,
     bubble: "#ffffff",
-    bubbleInk: "#1c1b29",
+    bubbleInk: "#181512",
+    xrayExplored: [111, 127, 92],
+    xrayFrontier: "#94661a",
+    xrayPath: "#b8562a",
   },
 };
 
@@ -125,13 +134,14 @@ const ZONE_LABEL: Record<ZoneName, string> = {
 
 const EFFECT_COLOR: Record<Effect["kind"], [string, string]> = {
   // [dark, light]
-  coins: ["#fbbf24", "#b45309"],
-  spend: ["#fb7185", "#be123c"],
-  hunger: ["#34d399", "#047857"],
-  trade_fair: ["#4ade80", "#15803d"],
-  betrayal: ["#f43f5e", "#dc2626"],
-  deadlock: ["#94a3b8", "#475569"],
-  rumor: ["#c084fc", "#7c3aed"],
+  coins: ["#e0b25c", "#94661a"],
+  spend: ["#e8836a", "#b4452a"],
+  hunger: ["#a9c48d", "#4f6b37"],
+  trade_fair: ["#38ab91", "#12876f"],
+  betrayal: ["#e8604a", "#d24a2c"],
+  deadlock: ["#a89d92", "#6b6158"],
+  rumor: ["#c7a0c0", "#7a4f73"],
+  boycott: ["#d97742", "#b8562a"],
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -391,7 +401,7 @@ function spawn(list: Particle[], fx: Effect, x: number, y: number, now: number, 
     x, y: y - stack * 15, vx: 0, vy: -0.028, born: now, life: big ? 1800 : 1500, color,
     kind: "text", text: fx.label, size: big ? 15 : 12,
   });
-  if (fx.kind === "trade_fair") {
+  if (fx.kind === "trade_fair" || fx.kind === "boycott") {
     list.push({ x, y, vx: 0, vy: 0, born: now, life: 900, color, kind: "ring", size: 26 });
   }
   if (fx.kind === "betrayal") {
@@ -400,7 +410,7 @@ function spawn(list: Particle[], fx: Effect, x: number, y: number, now: number, 
       const sp = 0.06 + Math.random() * 0.05;
       list.push({
         x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, born: now, life: 650 + Math.random() * 250,
-        color: i % 2 ? color : "#facc15", kind: "spark", size: 7,
+        color: i % 2 ? color : "#e0b25c", kind: "spark", size: 7,
       });
     }
   }
@@ -419,17 +429,25 @@ interface Props {
   paused: boolean;
   hour: number;
   theme: Theme;
+  /** Merchants under an active trade boycott (badge + warning ring). */
+  boycotted: string[];
+  /** Historical view: draw agents at their snapshot positions, no particles. */
+  frozen?: boolean;
+  /** X-Ray: the selected agent's live A* route, explored and frontier tiles. */
+  xray?: XRayView | null;
 }
 
-export default function TownCanvas({ map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme }: Props) {
+export default function TownCanvas({
+  map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme, boycotted, frozen = false, xray = null,
+}: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tile, setTile] = useState(32);
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   // Latest props for the rAF loop without restarting it.
-  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour });
-  live.current = { agents, bubbles, selectedId, hoverId, paused, hour };
+  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray });
+  live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray };
   const drawn = useRef(new Map<string, { x: number; y: number }>());
 
   useEffect(() => {
@@ -460,11 +478,14 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
     const base = renderStatic(map, scene, tile, dpr, pal);
     const particles: Particle[] = [];
     const bubbleBorn = new Map<string, { text: string; born: number }>();
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let xrayKey = "";
+    let xrayBorn = 0;
     let raf = 0;
     const ts = tile;
 
     const frame = (now: number) => {
-      const { agents, bubbles, selectedId, hoverId, paused, hour } = live.current;
+      const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray } = live.current;
       const m = motion.current;
       const alpha = paused ? 1 : Math.min(1, (now - m.at) / Math.max(16, m.interval));
 
@@ -581,10 +602,82 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
       // ── Agents ──
       const pos = drawn.current;
       for (const a of agents) {
+        if (frozen) {
+          pos.set(a.id, { x: a.x, y: a.y });
+          continue;
+        }
         const c = m.curr.get(a.id) ?? { x: a.x, y: a.y };
         const p = m.prev.get(a.id) ?? c;
         pos.set(a.id, { x: p.x + (c.x - p.x) * alpha, y: p.y + (c.y - p.y) * alpha });
       }
+      // ── X-Ray: A* search internals for the selected agent ──
+      if (xray && xray.agent_id === selectedId && xray.path.length > 1) {
+        const key = `${xray.agent_id}:${xray.goal?.join(",")}:${xray.explored.length}`;
+        if (key !== xrayKey) {
+          // A new plan: replay the search wave, unless it's the same plan re-polled.
+          if (!xrayKey.startsWith(`${xray.agent_id}:${xray.goal?.join(",")}:`)) xrayBorn = now;
+          xrayKey = key;
+        }
+        const reveal = reduced ? 1 : Math.min(1, (now - xrayBorn) / 700);
+        const shown = Math.ceil(xray.explored.length * reveal);
+        const [er, eg, eb] = pal.xrayExplored;
+        xray.explored.slice(0, shown).forEach(([x, y], i) => {
+          const span = theme === "dark" ? [0.16, 0.24] : [0.1, 0.16];
+          const a = span[0] + span[1] * (i / Math.max(1, xray.explored.length - 1));
+          g.fillStyle = `rgba(${er},${eg},${eb},${a})`;
+          g.fillRect(x * ts + 1, y * ts + 1, ts - 2, ts - 2);
+        });
+        if (reveal >= 1) {
+          g.strokeStyle = pal.xrayFrontier;
+          g.lineWidth = 1.2;
+          g.setLineDash([3, 3]);
+          for (const [x, y] of xray.frontier) g.strokeRect(x * ts + 3, y * ts + 3, ts - 6, ts - 6);
+          g.setLineDash([]);
+        }
+        // Route: from where the agent is drawn now, through the remaining tiles.
+        const me = pos.get(xray.agent_id);
+        let startIdx = 0;
+        if (me) {
+          let best = Infinity;
+          xray.path.slice(0, 6).forEach(([x, y], i) => {
+            const d = Math.hypot(x - me.x, y - me.y);
+            if (d < best) {
+              best = d;
+              startIdx = i;
+            }
+          });
+        }
+        const route = xray.path.slice(startIdx + 1);
+        if (route.length) {
+          g.save();
+          g.strokeStyle = pal.xrayPath;
+          g.lineWidth = Math.max(2, ts * 0.09);
+          g.lineCap = "round";
+          g.lineJoin = "round";
+          g.setLineDash([ts * 0.22, ts * 0.16]);
+          g.lineDashOffset = reduced ? 0 : -now / 40;
+          g.shadowColor = pal.xrayPath;
+          g.shadowBlur = theme === "dark" ? 8 : 0;
+          g.beginPath();
+          g.moveTo(((me?.x ?? xray.path[0][0]) + 0.5) * ts, ((me?.y ?? xray.path[0][1]) + 0.5) * ts);
+          for (const [x, y] of route) g.lineTo((x + 0.5) * ts, (y + 0.5) * ts);
+          g.stroke();
+          g.restore();
+          const [gx, gy] = xray.goal ?? route[route.length - 1];
+          const cxg = (gx + 0.5) * ts;
+          const cyg = (gy + 0.5) * ts;
+          g.strokeStyle = pal.xrayPath;
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(cxg, cyg, ts * 0.3, 0, Math.PI * 2);
+          g.moveTo(cxg - ts * 0.45, cyg);
+          g.lineTo(cxg + ts * 0.45, cyg);
+          g.moveTo(cxg, cyg - ts * 0.45);
+          g.lineTo(cxg, cyg + ts * 0.45);
+          g.stroke();
+        }
+      }
+
       const order = [...agents].sort((a, b) => (pos.get(a.id)!.y - pos.get(b.id)!.y) || (Number(b.activity === "sleeping") - Number(a.activity === "sleeping")));
       for (const a of order) {
         const pt = pos.get(a.id)!;
@@ -642,7 +735,7 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
         g.stroke();
         g.restore();
 
-        g.fillStyle = "#0b0c18";
+        g.fillStyle = "#181512";
         g.font = `800 ${r * 0.95}px ui-sans-serif, system-ui`;
         g.textAlign = "center";
         g.textBaseline = "middle";
@@ -658,8 +751,38 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
         g.font = `${r * 0.62}px ui-sans-serif, "Segoe UI Emoji", "Apple Color Emoji"`;
         g.fillText(ROLE_GLYPH[a.role], bx, by + 1);
 
+        // Boycott: dashed warning ring + pulsing badge above the shunned merchant.
+        if (boycotted.includes(a.id)) {
+          const accent = theme === "dark" ? "#d97742" : "#b8562a";
+          const pulse = 0.75 + 0.25 * Math.sin(now / 320);
+          g.save();
+          g.globalAlpha = 1;
+          g.strokeStyle = accent;
+          g.lineWidth = 2;
+          g.setLineDash([4, 3]);
+          g.beginPath();
+          g.arc(cx, cy, r * 1.45, 0, Math.PI * 2);
+          g.stroke();
+          g.setLineDash([]);
+          g.font = `800 ${Math.max(9, r * 0.55)}px ui-sans-serif, system-ui`;
+          const label = "⛔ BOYCOTT";
+          const bw = g.measureText(label).width + 12;
+          const bh = Math.max(14, r * 0.85);
+          const byTop = cy - r * 2.35 - bh;
+          g.globalAlpha = pulse;
+          g.fillStyle = accent;
+          roundRect(g, cx - bw / 2, byTop, bw, bh, bh / 2);
+          g.fill();
+          g.globalAlpha = 1;
+          g.fillStyle = theme === "dark" ? "#0b0a09" : "#ffffff";
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          g.fillText(label, cx, byTop + bh / 2 + 0.5);
+          g.restore();
+        }
+
         if (asleep) {
-          g.fillStyle = theme === "dark" ? "rgba(199,210,254,0.95)" : "rgba(79,70,229,0.9)";
+          g.fillStyle = theme === "dark" ? "rgba(233,216,180,0.95)" : "rgba(122,83,56,0.9)";
           g.font = `700 ${r * 0.7}px ui-sans-serif`;
           const z = (now / 900) % 1;
           g.globalAlpha = 1 - z;
@@ -680,6 +803,7 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
 
       // ── Particles (drain new effects, then animate) ──
       const queue = effects.current;
+      if (frozen && queue.length) queue.length = 0; // live cues don't belong on a historical frame
       if (queue.length) {
         const perAgent = new Map<string, number>();
         for (const fx of queue.splice(0, queue.length)) {
@@ -706,7 +830,7 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
           const s = easeOutBack(Math.min(1, age / 260));
           g.font = `800 ${p.size * s}px ui-sans-serif, system-ui, "Segoe UI Emoji"`;
           g.lineWidth = 3.5;
-          g.strokeStyle = theme === "dark" ? "rgba(9,10,20,0.85)" : "rgba(255,255,255,0.95)";
+          g.strokeStyle = theme === "dark" ? "rgba(11,10,9,0.85)" : "rgba(255,255,255,0.95)";
           g.strokeText(p.text ?? "", p.x, p.y - rise);
           g.fillStyle = p.color;
           g.fillText(p.text ?? "", p.x, p.y - rise);
@@ -782,7 +906,7 @@ export default function TownCanvas({ map, agents, bubbles, motion, effects, sele
             g.fill();
             g.stroke();
           } else if (pass === 1) {
-            g.shadowColor = theme === "dark" ? `${L.color}66` : "rgba(60,40,90,0.18)";
+            g.shadowColor = theme === "dark" ? `${L.color}55` : "rgba(90,60,30,0.18)";
             g.shadowBlur = 12;
             g.shadowOffsetY = 3;
             g.fillStyle = pal.bubble;

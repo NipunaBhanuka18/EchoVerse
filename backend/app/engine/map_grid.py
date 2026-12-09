@@ -77,6 +77,13 @@ def _build_tiles() -> list[list[str]]:
     return rows
 
 
+@dataclass(frozen=True, slots=True)
+class SearchTrace:
+    path: list[Tile]
+    explored: list[Tile]  # expansion order
+    frontier: list[Tile]  # still queued when the goal was reached
+
+
 @dataclass(slots=True)
 class MapGrid:
     width: int = WIDTH
@@ -128,10 +135,16 @@ class MapGrid:
         """Weighted 4-connected A*. Returns the path including `start` and
         `goal`, or `[]` if unreachable. Fully deterministic: identical inputs
         always yield the identical path."""
+        return self.astar_trace(start, goal).path
+
+    def astar_trace(self, start: Tile, goal: Tile) -> SearchTrace:
+        """A* that also reports its internals (for the X-Ray view): tiles
+        expanded in order (`explored`) and those still queued at the end
+        (`frontier`). Pure — reads only the immutable grid."""
         if not (self.walkable(start) and self.walkable(goal)):
-            return []
+            return SearchTrace([], [], [])
         if start == goal:
-            return [start]
+            return SearchTrace([start], [start], [])
 
         def h(t: Tile) -> float:  # admissible: min terrain cost is 1.0
             return abs(t[0] - goal[0]) + abs(t[1] - goal[1])
@@ -141,6 +154,7 @@ class MapGrid:
         came_from: dict[Tile, Tile] = {}
         g_score: dict[Tile, float] = {start: 0.0}
         closed: set[Tile] = set()
+        explored: list[Tile] = []
 
         while frontier:
             _, g, _, current = heapq.heappop(frontier)
@@ -150,10 +164,12 @@ class MapGrid:
                     current = came_from[current]
                     path.append(current)
                 path.reverse()
-                return path
+                queued = sorted({t for *_, t in frontier if t not in closed})
+                return SearchTrace(path, explored, queued)
             if current in closed:
                 continue
             closed.add(current)
+            explored.append(current)
             for nxt in self.neighbors(current):
                 step = self.cost(nxt)
                 assert step is not None
@@ -163,7 +179,7 @@ class MapGrid:
                     came_from[nxt] = current
                     counter += 1
                     heapq.heappush(frontier, (ng + h(nxt), ng, counter, nxt))
-        return []
+        return SearchTrace([], explored, [])
 
     def path_cost(self, path: list[Tile]) -> float:
         return sum(self.cost(t) or 0.0 for t in path[1:])

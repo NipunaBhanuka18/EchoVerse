@@ -102,7 +102,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
       {/* Identity */}
       <div className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
         <div className="flex items-start gap-3">
-          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#0b0c18] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#181512] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
             {agent.name[0]}
           </div>
           <div className="min-w-0">
@@ -144,7 +144,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
       </div>
 
       {/* Intention */}
-      <Section title="Intention · committed plan" accent="bg-cyan-400">
+      <Section title="Intention · committed plan" accent="bg-accent">
         {intent && goal ? (
           <>
             <div className="flex items-center gap-2">
@@ -153,7 +153,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
                 <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
                   {goal.label}
                   {intent.source === "cognition" && (
-                    <span className="rounded-full bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-bold text-violet-700 dark:text-violet-300">nudged by cognition</span>
+                    <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-bold text-accent">nudged by cognition</span>
                   )}
                 </div>
                 <div className="truncate text-[11px] text-ink-2">{intent.reason}</div>
@@ -169,7 +169,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
                 return (
                   <li key={i} className="flex items-center gap-1">
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${done ? "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300" : cur ? "pulse-soft bg-cyan-500/20 text-cyan-800 ring-cyan-500/50 dark:text-cyan-200" : "bg-surface text-ink-3 ring-line"}`}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${done ? "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300" : cur ? "pulse-soft bg-accent/15 text-accent ring-accent/50" : "bg-surface text-ink-3 ring-line"}`}
                     >
                       {done ? "✓ " : cur ? "▸ " : ""}
                       {STEP_LABEL[s] ?? s}
@@ -186,11 +186,11 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
       </Section>
 
       {/* Desires */}
-      <Section title="Desires · weighted utilities" accent="bg-fuchsia-400">
+      <Section title="Desires · weighted utilities" accent="bg-accent-2">
         <div className="space-y-2.5">
-          <Meter label="❤️ Survival" value={mind.desires.survival} grad="from-rose-400 via-orange-400 to-rose-500" hint="Driven by hunger and fatigue" />
+          <Meter label="❤️ Survival" value={mind.desires.survival} grad="from-red-400 via-orange-400 to-red-500" hint="Driven by hunger and fatigue" />
           <Meter label="💰 Wealth" value={mind.desires.wealth} grad="from-amber-300 via-yellow-400 to-amber-500" hint="Greed, poverty and perceived inflation" />
-          <Meter label="⭐ Reputation" value={mind.desires.reputation} grad="from-violet-400 via-fuchsia-400 to-violet-500" hint="Temperament + grievances to air" />
+          <Meter label="⭐ Reputation" value={mind.desires.reputation} grad="from-stone-400 via-amber-200 to-stone-500" hint="Temperament + grievances to air" />
         </div>
       </Section>
 
@@ -226,7 +226,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
           <div className="flex flex-wrap gap-1">
             {mind.beliefs.active_rumors.length ? (
               mind.beliefs.active_rumors.map((r) => (
-                <span key={r} className="pop-in rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-semibold text-violet-700 ring-1 ring-violet-500/30 dark:text-violet-300">
+                <span key={r} className="pop-in rounded-full bg-fuchsia-900/10 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-900 ring-1 ring-fuchsia-900/20 dark:bg-fuchsia-300/10 dark:text-fuchsia-200">
                   🤫 “{rumorText.get(r) ?? r}”
                 </span>
               ))
@@ -267,7 +267,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
       </Section>
 
       {/* Memories */}
-      <Section title="Recent memories" accent="bg-sky-400">
+      <Section title="Recent memories" accent="bg-ink-3">
         {!d || d.memories.length === 0 ? (
           <p className="text-[11px] text-ink-3">No memories yet.</p>
         ) : (

@@ -157,10 +157,22 @@ async def test_gemini_calls_are_metered(clock):
     await asyncio.sleep(0.01)
     out = gk.drain()
     assert {r.source for r in out} == {"gemini"}
-    assert fake.calls == ["gemini-2.5-flash-lite", "gemini-2.5-flash"]
+    # Both tiers default to flash-lite (gemini-3.5-flash free tier is only 20 requests/day)…
+    assert fake.calls == ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite"]
     m = gk.meter()
     assert m.llm_calls_count == 2 and m.calls_remaining == 8
-    assert m.estimated_cost_usd == pytest.approx((0.10 + 0.40) + (0.30 + 2.50))
+    assert m.estimated_cost_usd == pytest.approx(2 * (0.30 + 2.50))  # …and are billed at flash-lite prices
+
+
+async def test_distinct_smart_model_uses_smart_prices(clock):
+    fake = FakeGemini()
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="gemini", gemini_model_smart="gemini-3.5-flash"),
+                             clock=clock, gemini=fake)
+    gk.submit(situation(), smart=True)
+    await asyncio.sleep(0.01)
+    gk.drain()
+    assert fake.calls == ["gemini-3.5-flash"]
+    assert gk.meter().estimated_cost_usd == pytest.approx(1.50 + 9.00)
 
 
 async def test_budget_exhaustion_degrades_to_mock(clock):
@@ -246,6 +258,28 @@ def test_gemini_wire_schema_is_accepted_by_developer_api():
     assert set(dumped["properties"]) == {"action", "dialogue", "social_post", "trust_delta"}
 
 
+def test_gemini3_request_uses_thinking_level_not_budget():
+    """Regression: Gemini 3.x answers 400 INVALID_ARGUMENT to `thinkingBudget: 0`."""
+    from google import genai
+    from google.genai import _common
+    from google.genai.models import _GenerateContentParameters_to_mldev
+
+    from app.brain.gemini_brain import build_config
+
+    client = genai.Client(api_key="offline-check")  # no request is sent
+    wire = _GenerateContentParameters_to_mldev(
+        client._api_client, {"model": "gemini-3.5-flash-lite", "contents": "hi", "config": build_config()}
+    )
+    body = _common.encode_unserializable_types(_common.convert_to_dict(wire))  # what goes on the wire
+    thinking = {k.replace("_", "").lower(): getattr(v, "value", v) for k, v in body["generationConfig"]["thinkingConfig"].items()}
+    assert thinking == {"thinkinglevel": "MINIMAL"}  # no thinkingBudget, in either key casing
+
+
+def test_default_models_are_gemini_35():
+    s = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert (s.gemini_model_fast, s.gemini_model_smart) == ("gemini-3.5-flash-lite", "gemini-3.5-flash-lite")
+
+
 def test_wire_model_mirrors_strict_contract():
     from app.brain.gemini_brain import AgentDecisionWire
 
@@ -259,3 +293,79 @@ def test_wire_model_mirrors_strict_contract():
     AgentDecisionWire.model_validate(junk)
     with pytest.raises(ValidationError):
         AgentDecision.model_validate(junk)
+
+
+# ── Phase 3: boycott bulletin & neural telemetry ─────────────────────────────
+def test_mock_boycott_bulletin_is_news():
+    d = mock_brain.decide(situation(kind="boycott", grievance="6 villagers distrust Garrick Stone."))
+    assert d.social_post and "Garrick Stone" in d.social_post and d.trust_delta == 0.0
+    assert mock_brain.decide(situation(kind="boycott", grievance="x")) == mock_brain.decide(
+        situation(kind="boycott", grievance="x"))
+
+
+def test_boycott_prompt():
+    p = build_prompt(situation(kind="boycott", grievance="5 villagers distrust them."))
+    assert "trade boycott" in p and "5 villagers distrust them." in p and "bumped into" not in p
+
+
+class SlowFake(FakeGemini):
+    def __init__(self, clock, **kw) -> None:
+        super().__init__(**kw)
+        self.clock = clock
+
+    async def decide(self, s: Situation, model: str) -> LLMReply:
+        self.clock.t += 0.75  # 750 ms on the injected clock
+        return await super().decide(s, model)
+
+
+async def test_telemetry_records_live_calls(clock):
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="gemini"), clock=clock, gemini=SlowFake(clock))
+    gk.submit(situation(kind="betrayal", grievance="g"))
+    await asyncio.sleep(0.01)
+    (rec,) = gk.telemetry().calls
+    assert rec.status == "ok" and rec.trigger == "betrayal" and rec.tier == "fast"
+    assert rec.model == "gemini-3.5-flash-lite" and rec.latency_ms == pytest.approx(750)
+    assert rec.prompt_tokens == 1_000_000 and rec.cost_usd == pytest.approx(0.30 + 2.50)
+    assert rec.action is DecisionAction.WORK and rec.nudged_goal is not None and rec.nudged_goal.value == "work"
+
+
+async def test_telemetry_records_failures_redacted(clock):
+    class LeakyFail(FakeGemini):
+        async def decide(self, s, model):
+            raise RuntimeError("bad key=AIzaSyA1234567890abcdefghijklmnop")
+
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="gemini"), clock=clock, gemini=LeakyFail())
+    gk.submit(situation(), smart=True)
+    await asyncio.sleep(0.01)
+    (rec,) = gk.telemetry().calls
+    assert rec.status == "error" and rec.tier == "smart" and rec.action is None
+    assert "AIza" not in (rec.error or "") and gk.telemetry().meter.llm_errors == 1
+
+
+def test_mock_decisions_are_not_logged_as_calls(clock):
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="mock"), clock=clock)
+    gk.submit(situation())
+    assert gk.telemetry().calls == []
+
+
+def test_cost_comparison_vs_naive_every_tick_loop(clock):
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="mock"), clock=clock)
+    for _ in range(4):
+        gk.submit(situation())
+    sv = gk.savings(engine_ticks=1000, agents=16)
+    assert sv.naive_calls == 16_000 and sv.cognition_requests == 4 and sv.live_calls == 0
+    assert sv.per_call_basis == "reference"
+    assert sv.per_call_usd == pytest.approx((250 * 0.30 + 70 * 2.50) / 1e6)
+    assert sv.naive_cost_usd == pytest.approx(16_000 * sv.per_call_usd, rel=1e-3)
+    assert sv.calls_avoided_pct == pytest.approx(100 * (1 - 4 / 16_000), abs=1e-3)
+    assert sv.cost_saved_pct == 100.0
+    assert gk.savings(0, 16).calls_avoided_pct == 100.0
+
+
+async def test_cost_comparison_uses_measured_cost_per_call(clock):
+    gk = CognitiveGatekeeper(mk_settings(brain_mode="gemini"), clock=clock, gemini=FakeGemini())
+    gk.submit(situation())
+    await asyncio.sleep(0.01)
+    sv = gk.savings(engine_ticks=100, agents=16)
+    assert sv.per_call_basis == "measured" and sv.per_call_usd == pytest.approx(0.30 + 2.50)
+    assert sv.cost_saved_pct == pytest.approx(100 * (1 - 1 / 1600), abs=1e-3)

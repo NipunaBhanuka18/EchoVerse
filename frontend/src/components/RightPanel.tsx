@@ -3,9 +3,12 @@
 import AgentInspector from "./AgentInspector";
 import EconomyChart from "./EconomyChart";
 import TownPulseFeed from "./TownPulseFeed";
+import TrustGraph from "./TrustGraph";
+import { usePolling } from "@/hooks/usePolling";
+import { api } from "@/lib/api";
 import type { AgentState, WorldSnapshot } from "@/lib/types";
 
-export type Tab = "pulse" | "inspector" | "economy";
+export type Tab = "pulse" | "inspector" | "economy" | "network";
 
 interface Props {
   world: WorldSnapshot;
@@ -13,23 +16,29 @@ interface Props {
   setTab: (t: Tab) => void;
   selected: AgentState | null;
   onSelect: (id: string) => void;
+  /** Checkpoint tick being viewed in time travel (null = live). */
+  historyTick: number | null;
 }
 
-export default function RightPanel({ world, tab, setTab, selected, onSelect }: Props) {
+export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick }: Props) {
   const thinking = world.cognition.thinking.length;
+  // While scrubbing, the graph is the one from that checkpoint (static → poll slowly).
+  const network = usePolling(() => api.network(historyTick), tab === "network", historyTick === null ? 2000 : 60000, historyTick);
   const tabs: { id: Tab; label: string; badge?: string }[] = [
     { id: "pulse", label: "Town Pulse", badge: thinking ? "✦" : undefined },
     { id: "inspector", label: selected ? selected.name.split(" ")[0] : "Inspector" },
     { id: "economy", label: "Economy" },
+    { id: "network", label: "Network", badge: world.boycotts.length ? "⛔" : undefined },
   ];
+  const active = tabs.findIndex((t) => t.id === tab);
   return (
     <aside className="glass relative z-10 mb-3 mr-3 flex min-h-0 flex-col overflow-hidden rounded-2xl">
-      <nav className="relative m-2 grid grid-cols-3 gap-1 rounded-xl bg-surface-2 p-1 ring-1 ring-line" role="tablist">
+      <nav className="relative m-2 grid grid-cols-4 gap-1 rounded-xl bg-surface-2 p-1 ring-1 ring-line" role="tablist">
         {/* Sliding highlight */}
         <span
           aria-hidden
-          className="absolute inset-y-1 left-1 rounded-lg bg-gradient-to-r from-cyan-500 to-violet-500 shadow-md shadow-violet-500/25 transition-transform duration-500 [transition-timing-function:cubic-bezier(.34,1.56,.64,1)]"
-          style={{ width: "calc((100% - 0.5rem - 0.5rem) / 3)", transform: `translateX(calc(${tabs.findIndex((t) => t.id === tab)} * (100% + 0.25rem)))` }}
+          className="absolute inset-y-1 left-1 rounded-lg bg-ink shadow-md transition-transform duration-500 [transition-timing-function:cubic-bezier(.34,1.56,.64,1)]"
+          style={{ width: "calc((100% - 0.5rem - 0.75rem) / 4)", transform: `translateX(calc(${active} * (100% + 0.25rem)))` }}
         />
         {tabs.map((t) => (
           <button
@@ -37,11 +46,11 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect }: P
             role="tab"
             aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
-            className={`relative z-10 truncate rounded-lg px-3 py-1.5 text-[13px] font-bold transition-colors ${tab === t.id ? "text-white" : "text-ink-2 hover:text-ink"}`}
+            className={`relative z-10 truncate rounded-lg px-2 py-1.5 text-[12.5px] font-semibold transition-colors ${tab === t.id ? "text-bg" : "text-ink-2 hover:text-ink"}`}
           >
-            {t.id === "inspector" && selected ? "👤 " : ""}
+            {t.id === "inspector" && selected ? "◉ " : ""}
             {t.label}
-            {t.badge && <span className="pulse-soft ml-1 text-violet-400">{t.badge}</span>}
+            {t.badge && <span className={`pulse-soft ml-1 ${tab === t.id ? "text-bg" : "text-accent"}`}>{t.badge}</span>}
           </button>
         ))}
       </nav>
@@ -66,6 +75,9 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect }: P
           />
         )}
         {tab === "economy" && <EconomyChart history={world.history} market={world.market} trades={world.trades} />}
+        {tab === "network" && (
+          <TrustGraph network={network.data} error={network.error} selectedId={selected?.id ?? null} onSelect={onSelect} />
+        )}
       </div>
     </aside>
   );

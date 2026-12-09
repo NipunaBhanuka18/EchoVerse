@@ -6,7 +6,8 @@ Contract:
   decisions run as background tasks; results are picked up by `drain()` on a
   later tick.
 * Cognition fires ONLY for (a) a proximity encounter whose pair is off its
-  cooldown, or (b) a God Mode shock.
+  cooldown, (b) a market betrayal, (c) a God Mode shock, or (d) the single
+  news bulletin announcing a new trade boycott.
 * A hard call budget and an in-flight cap bound spend. When either is hit the
   request degrades to the mock brain, so the town keeps talking for free.
 """
@@ -17,16 +18,23 @@ import asyncio
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import Callable
 
 from app.brain import mock_brain
 from app.brain.situation import CognitionResult, Situation
 from app.config import Settings
-from app.schemas.world import CognitionMeter
+from app.engine.bdi import OVERRIDE_GOAL
+from app.schemas.world import CognitionMeter, CostComparison, LLMCallRecord, TelemetryReport
 
 log = logging.getLogger("echoverse.brain")
 
 AGENT_COOLDOWN_S = 8.0  # one agent can't start conversations back-to-back
+MAX_CALL_RECORDS = 40
+# Token footprint of one decision, measured live on gemini-3.5-flash-lite (243 in / 71 out).
+# Used to price the naive every-tick baseline before any live call has been made.
+REFERENCE_PROMPT_TOKENS = 250
+REFERENCE_OUTPUT_TOKENS = 70
 _SECRETS = re.compile(r"AIza[0-9A-Za-z_\-]{20,}|(key=)[^&\s'\"]+")
 
 
@@ -70,6 +78,8 @@ class CognitiveGatekeeper:
         self.cost_usd = 0.0
         self.gated_cooldown = 0
         self.gated_budget = 0
+        self._call_log: deque[LLMCallRecord] = deque(maxlen=MAX_CALL_RECORDS)
+        self._call_seq = 0
 
     # ── Gating ───────────────────────────────────────────────────────────────
     @property
@@ -143,6 +153,7 @@ class CognitiveGatekeeper:
     async def _resolve_llm(self, s: Situation, smart: bool) -> None:
         cfg = self.settings
         model = cfg.gemini_model_smart if smart else cfg.gemini_model_fast
+        started = self._clock()
         try:
             reply = await self._gemini.decide(s, model)  # type: ignore[union-attr]
         except Exception as exc:  # network, quota, schema violation…
@@ -150,16 +161,35 @@ class CognitiveGatekeeper:
             self.llm_calls += 1  # a failed call may still be billed; count it against budget
             self.last_error = _redact(f"{type(exc).__name__}: {exc}")
             log.warning("Gemini call failed (%s); using mock decision", self.last_error)
+            self._log_call(s, model, smart, started, error=self.last_error)
             self._resolve_mock(s)
             return
         self.llm_calls += 1
         self.prompt_tokens += reply.prompt_tokens
         self.output_tokens += reply.output_tokens
-        p_in, p_out = (cfg.price_smart_in, cfg.price_smart_out) if smart else (cfg.price_fast_in, cfg.price_fast_out)
-        self.cost_usd += (reply.prompt_tokens * p_in + reply.output_tokens * p_out) / 1_000_000
+        p_in, p_out = cfg.price_for(model)
+        cost = (reply.prompt_tokens * p_in + reply.output_tokens * p_out) / 1_000_000
+        self.cost_usd += cost
+        self._log_call(s, model, smart, started, reply=reply, cost=cost)
         self._results.append(
             CognitionResult(situation=s, decision=reply.decision, source="gemini", model=model)
         )
+
+    def _log_call(self, s: Situation, model: str, smart: bool, started: float, *,
+                  reply: object | None = None, cost: float = 0.0, error: str | None = None) -> None:
+        self._call_seq += 1
+        d = getattr(reply, "decision", None)
+        self._call_log.append(LLMCallRecord(
+            id=self._call_seq, tick=s.tick, day=s.day, hour=s.hour, trigger=s.kind,
+            speaker_id=s.speaker_id, speaker_name=s.speaker_name, partner_name=s.partner_name,
+            model=model, tier="smart" if smart else "fast", status="error" if error else "ok",
+            latency_ms=round(max(0.0, self._clock() - started) * 1000, 1),
+            prompt_tokens=getattr(reply, "prompt_tokens", 0), output_tokens=getattr(reply, "output_tokens", 0),
+            cost_usd=round(cost, 6),
+            action=d.action if d else None, trust_delta=d.trust_delta if d else None,
+            nudged_goal=OVERRIDE_GOAL.get(d.action) if d else None,
+            error=error,
+        ))
 
     def drain(self) -> list[CognitionResult]:
         out, self._results = self._results, []
@@ -188,6 +218,30 @@ class CognitiveGatekeeper:
             thinking=sorted(set(self._thinking.values())),
             last_error=self.last_error,
         )
+
+    def savings(self, engine_ticks: int, agents: int) -> CostComparison:
+        """What a naive loop (one LLM call per agent per tick) would have cost."""
+        cfg = self.settings
+        naive_calls = engine_ticks * agents
+        if self.llm_calls and self.cost_usd > 0:
+            per_call, basis = self.cost_usd / self.llm_calls, "measured"
+        else:
+            p_in, p_out = cfg.price_for(cfg.gemini_model_fast)
+            per_call = (REFERENCE_PROMPT_TOKENS * p_in + REFERENCE_OUTPUT_TOKENS * p_out) / 1_000_000
+            basis = "reference"
+        naive_cost = naive_calls * per_call
+        requests = self.llm_calls + self.mock_decisions
+        return CostComparison(
+            engine_ticks=engine_ticks, agents=agents, naive_calls=naive_calls,
+            naive_cost_usd=round(naive_cost, 4), per_call_usd=round(per_call, 7), per_call_basis=basis,  # type: ignore[arg-type]
+            cognition_requests=requests, live_calls=self.llm_calls, actual_cost_usd=round(self.cost_usd, 6),
+            calls_avoided_pct=round(100 * (1 - requests / naive_calls), 3) if naive_calls else 100.0,
+            cost_saved_pct=round(100 * (1 - self.cost_usd / naive_cost), 3) if naive_cost else 100.0,
+        )
+
+    def telemetry(self, engine_ticks: int = 0, agents: int = 0) -> TelemetryReport:
+        return TelemetryReport(meter=self.meter(), calls=list(reversed(self._call_log)),
+                               savings=self.savings(engine_ticks, agents))
 
     async def aclose(self) -> None:
         for t in list(self._tasks):

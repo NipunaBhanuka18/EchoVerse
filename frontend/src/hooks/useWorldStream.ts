@@ -98,6 +98,7 @@ export function useWorldStream() {
             bubbles: d.bubbles,
             rumors: d.rumors,
             active_shocks: d.active_shocks,
+            boycotts: d.boycotts,
             cognition: d.cognition,
           };
         });

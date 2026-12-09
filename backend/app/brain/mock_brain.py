@@ -105,6 +105,16 @@ BETRAYAL_LINES: tuple[str, ...] = (
     "Shame on you, {partner}. I won't forget this.",
     "Everyone will hear what you did at the market, {partner}!",
 )
+BOYCOTT_LINES: tuple[str, ...] = (
+    "Breaking: the town has turned its back on {partner_full}.",
+    "No one is trading with {partner}'s stall today. Remarkable scenes.",
+    "The market has spoken, and it isn't buying from {partner}.",
+)
+BOYCOTT_BULLETINS: tuple[str, ...] = (
+    "HERALD: TRADE BOYCOTT declared against {partner_full}. {grievance}",
+    "HERALD: Villagers shun {partner_full}'s stall for a day. {grievance}",
+    "HERALD: {partner_full} faces a town-wide boycott. {grievance}",
+)
 CALL_OUTS: tuple[str, ...] = (
     "PSA: {partner_full} ripped me off at the market. {grievance} #hoarder",
     "Don't trade with {partner_full}. {grievance}",
@@ -168,6 +178,15 @@ def decide(s: Situation) -> AgentDecision:
             dialogue=_fmt(_pick(BETRAYAL_LINES, key), s)[:160],
             social_post=None if quiet else _fmt(_pick(CALL_OUTS, key), s)[:240],
             trust_delta=-0.1 - (0.1 if s.temperament is T.GRUMPY else 0.0),
+        )
+
+    # 2b. Town-news bulletin announcing an emergent trade boycott.
+    if s.kind == "boycott":
+        return AgentDecision(
+            action=A.SOCIALIZE,
+            dialogue=_fmt(_pick(BOYCOTT_LINES, key), s)[:160],
+            social_post=_fmt(_pick(BOYCOTT_BULLETINS, key), s)[:240],
+            trust_delta=0.0,
         )
 
     # 3. Gossip propagation.
