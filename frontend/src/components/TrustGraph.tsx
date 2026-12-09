@@ -128,7 +128,7 @@ export default function TrustGraph({ network, error, selectedId, onSelect }: Pro
                     <td className="px-2 py-1">
                       <span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: ROLE_COLOR[n.role] }} />
                       {n.name}
-                      {n.boycotted && <span className="ml-1 text-accent">⛔</span>}
+                      {n.boycotted && <span className="ml-1 text-accent-ink">⛔</span>}
                     </td>
                     <td className="px-2 py-1 text-right">{fmtSigned(n.reputation)}</td>
                     <td className="px-2 py-1 text-right">{n.trusted_by}</td>
@@ -216,7 +216,7 @@ export default function TrustGraph({ network, error, selectedId, onSelect }: Pro
                   {n.boycotted && <circle cx={p.x} cy={p.y} r={r + 5} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="3 2" />}
                   {n.id === selectedId && <circle cx={p.x} cy={p.y} r={r + 3.5} fill="none" stroke="var(--ink)" strokeWidth={1.5} />}
                   <circle cx={p.x} cy={p.y} r={r} fill={ROLE_COLOR[n.role]} stroke="var(--surface-solid)" strokeWidth={2} />
-                  <text x={p.x} y={p.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={r * 0.95} fontWeight={800} fill="#181512">
+                  <text x={p.x} y={p.y + 0.5} textAnchor="middle" dominantBaseline="middle" fontSize={r * 0.95} fontWeight={800} fill="#11100e">
                     {n.name[0]}
                   </text>
                   <text
@@ -259,7 +259,7 @@ export default function TrustGraph({ network, error, selectedId, onSelect }: Pro
                   {hn.rumors_known} / {hn.rumors_relayed}
                 </span>
               </div>
-              {hn.boycotted && <div className="mt-1 font-semibold text-accent">⛔ Under trade boycott</div>}
+              {hn.boycotted && <div className="mt-1 font-semibold text-accent-ink">⛔ Under trade boycott</div>}
             </div>
           )}
         </div>

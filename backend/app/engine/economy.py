@@ -170,6 +170,16 @@ class Economy:
         """Demand that walked away without trading (e.g. a bargaining deadlock)."""
         self.recent_orders[r] += qty
 
+    def grant(self, amount: float, wallet: float) -> float:
+        """Sandbox transfer between the treasury and one resident: a stimulus
+        (amount > 0) is paid by the treasury; a fine (amount < 0) is capped at
+        what the resident holds and goes to the treasury. Returns the actual
+        signed amount to add to the resident's wallet."""
+        if amount < 0:
+            amount = -min(-amount, max(wallet, 0.0))
+        self.treasury -= amount
+        return round(amount, 4)
+
     def take_merchant_commission(self) -> float:
         pool = self._sales_this_tick * MERCHANT_COMMISSION
         self._sales_this_tick = 0.0

@@ -59,7 +59,7 @@ function CallRow({ c }: { c: LLMCallRecord }) {
         <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] text-ink-2">
           <span className="text-ink-3">BDI impact</span>
           {goal ? (
-            <span className="rounded-md bg-accent/12 px-1.5 py-0.5 font-semibold text-accent">
+            <span className="rounded-md bg-accent/12 px-1.5 py-0.5 font-semibold text-accent-ink">
               {goal.icon} nudges “{goal.label}”
             </span>
           ) : (
@@ -86,7 +86,7 @@ function Savings({ s }: { s: CostComparison }) {
     <div className="mt-3 rounded-xl bg-surface-2 p-2.5 ring-1 ring-line">
       <div className="flex items-baseline justify-between">
         <span className="eyebrow">Cost saved vs. naive every-tick LLM</span>
-        <span className="font-display text-[22px] leading-none text-accent tabular-nums">{pct.toFixed(pct >= 99.995 ? 0 : 2)}%</span>
+        <span className="font-display text-[22px] leading-none text-accent-ink tabular-nums">{pct.toFixed(pct >= 99.995 ? 0 : 2)}%</span>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface-solid ring-1 ring-line" aria-hidden>
         <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />

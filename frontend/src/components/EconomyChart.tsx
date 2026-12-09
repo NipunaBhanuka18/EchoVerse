@@ -4,10 +4,10 @@ import { useState } from "react";
 import { useTheme } from "@/hooks/useTheme";
 import type { MarketPoint, MarketState, TradeEvent } from "@/lib/types";
 
-/** Validated per theme (dataviz validator, all checks PASS: dark on #161311, light on #ffffff). */
+/** Validated per theme (dataviz validator, all checks PASS, CVD ΔE ≈ 30: dark on #14110f, light on #ffffff). */
 export const SERIES = {
-  dark: { bread: "#cf8f2e", gdp: "#3fae9a" },
-  light: { bread: "#a8741a", gdp: "#108f80" },
+  dark: { bread: "#d97f0a", gdp: "#3b82f6" },
+  light: { bread: "#d97706", gdp: "#2563eb" },
 } as const;
 const AXIS = { fill: "var(--chart-axis)" } as const;
 

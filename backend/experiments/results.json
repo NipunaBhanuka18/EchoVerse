@@ -1,0 +1,202 @@
+[
+  {
+    "scenario": "Baseline",
+    "seed": 42,
+    "bread_inflation_pct": 2.348,
+    "gini": 0.1483,
+    "avg_trust": 0.1281,
+    "betrayal_rate_pct": 20.952,
+    "boycotts": 0,
+    "bargaining_rounds": 105
+  },
+  {
+    "scenario": "Baseline",
+    "seed": 101,
+    "bread_inflation_pct": 3.711,
+    "gini": 0.2046,
+    "avg_trust": 0.1505,
+    "betrayal_rate_pct": 14.423,
+    "boycotts": 0,
+    "bargaining_rounds": 104
+  },
+  {
+    "scenario": "Baseline",
+    "seed": 202,
+    "bread_inflation_pct": 10.916,
+    "gini": 0.1767,
+    "avg_trust": 0.1343,
+    "betrayal_rate_pct": 22.222,
+    "boycotts": 0,
+    "bargaining_rounds": 99
+  },
+  {
+    "scenario": "Baseline",
+    "seed": 303,
+    "bread_inflation_pct": 19.426,
+    "gini": 0.2245,
+    "avg_trust": 0.125,
+    "betrayal_rate_pct": 18.644,
+    "boycotts": 0,
+    "bargaining_rounds": 118
+  },
+  {
+    "scenario": "Baseline",
+    "seed": 404,
+    "bread_inflation_pct": 8.455,
+    "gini": 0.1871,
+    "avg_trust": 0.1693,
+    "betrayal_rate_pct": 7.547,
+    "boycotts": 0,
+    "bargaining_rounds": 106
+  },
+  {
+    "scenario": "Drought",
+    "seed": 42,
+    "bread_inflation_pct": 86.709,
+    "gini": 0.4025,
+    "avg_trust": 0.071,
+    "betrayal_rate_pct": 36.607,
+    "boycotts": 1,
+    "bargaining_rounds": 112
+  },
+  {
+    "scenario": "Drought",
+    "seed": 101,
+    "bread_inflation_pct": 79.302,
+    "gini": 0.3749,
+    "avg_trust": 0.1062,
+    "betrayal_rate_pct": 25.21,
+    "boycotts": 0,
+    "bargaining_rounds": 119
+  },
+  {
+    "scenario": "Drought",
+    "seed": 202,
+    "bread_inflation_pct": 86.557,
+    "gini": 0.3602,
+    "avg_trust": 0.125,
+    "betrayal_rate_pct": 16.667,
+    "boycotts": 0,
+    "bargaining_rounds": 138
+  },
+  {
+    "scenario": "Drought",
+    "seed": 303,
+    "bread_inflation_pct": 89.828,
+    "gini": 0.3128,
+    "avg_trust": 0.1274,
+    "betrayal_rate_pct": 17.431,
+    "boycotts": 0,
+    "bargaining_rounds": 109
+  },
+  {
+    "scenario": "Drought",
+    "seed": 404,
+    "bread_inflation_pct": 94.959,
+    "gini": 0.4089,
+    "avg_trust": 0.1517,
+    "betrayal_rate_pct": 12.389,
+    "boycotts": 0,
+    "bargaining_rounds": 113
+  },
+  {
+    "scenario": "Stimulus",
+    "seed": 42,
+    "bread_inflation_pct": 7.155,
+    "gini": 0.1191,
+    "avg_trust": 0.1383,
+    "betrayal_rate_pct": 20.952,
+    "boycotts": 0,
+    "bargaining_rounds": 105
+  },
+  {
+    "scenario": "Stimulus",
+    "seed": 101,
+    "bread_inflation_pct": 10.044,
+    "gini": 0.113,
+    "avg_trust": 0.1512,
+    "betrayal_rate_pct": 14.286,
+    "boycotts": 0,
+    "bargaining_rounds": 112
+  },
+  {
+    "scenario": "Stimulus",
+    "seed": 202,
+    "bread_inflation_pct": 15.059,
+    "gini": 0.107,
+    "avg_trust": 0.1372,
+    "betrayal_rate_pct": 16.832,
+    "boycotts": 0,
+    "bargaining_rounds": 101
+  },
+  {
+    "scenario": "Stimulus",
+    "seed": 303,
+    "bread_inflation_pct": 12.626,
+    "gini": 0.1175,
+    "avg_trust": 0.1289,
+    "betrayal_rate_pct": 20.388,
+    "boycotts": 0,
+    "bargaining_rounds": 103
+  },
+  {
+    "scenario": "Stimulus",
+    "seed": 404,
+    "bread_inflation_pct": 21.176,
+    "gini": 0.1244,
+    "avg_trust": 0.1325,
+    "betrayal_rate_pct": 16.667,
+    "boycotts": 0,
+    "bargaining_rounds": 120
+  },
+  {
+    "scenario": "Gold Rush",
+    "seed": 42,
+    "bread_inflation_pct": 13.372,
+    "gini": 0.3202,
+    "avg_trust": 0.1065,
+    "betrayal_rate_pct": 23.81,
+    "boycotts": 0,
+    "bargaining_rounds": 105
+  },
+  {
+    "scenario": "Gold Rush",
+    "seed": 101,
+    "bread_inflation_pct": 9.742,
+    "gini": 0.3086,
+    "avg_trust": 0.1138,
+    "betrayal_rate_pct": 24.074,
+    "boycotts": 0,
+    "bargaining_rounds": 108
+  },
+  {
+    "scenario": "Gold Rush",
+    "seed": 202,
+    "bread_inflation_pct": 19.134,
+    "gini": 0.3334,
+    "avg_trust": 0.141,
+    "betrayal_rate_pct": 15.385,
+    "boycotts": 0,
+    "bargaining_rounds": 104
+  },
+  {
+    "scenario": "Gold Rush",
+    "seed": 303,
+    "bread_inflation_pct": 11.189,
+    "gini": 0.3308,
+    "avg_trust": 0.1101,
+    "betrayal_rate_pct": 21.311,
+    "boycotts": 0,
+    "bargaining_rounds": 122
+  },
+  {
+    "scenario": "Gold Rush",
+    "seed": 404,
+    "bread_inflation_pct": 15.176,
+    "gini": 0.3289,
+    "avg_trust": 0.1225,
+    "betrayal_rate_pct": 22.222,
+    "boycotts": 0,
+    "bargaining_rounds": 99
+  }
+]

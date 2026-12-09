@@ -139,6 +139,31 @@ Legend: `[x]` done · `[ ]` open
 - [x] Geometric SVG favicon (`app/icon.svg`): no more `/favicon.ico` 404
 - [x] End-to-end browser drive of both scenarios in mock mode: no console errors, no 4xx/5xx responses
 
+## Phase 3.5: Spectator Storytelling, Sandbox & Reproducible Science ✅
+
+**Vivid high-contrast palettes**
+- [x] Dark "Deep Obsidian & Vivid Amber/Gold": `#070709` shell, `#14110F` cards, `#3D2E24` borders, `#FAF8F5` ink,
+      tangerine `#FF7A2F`, emerald `#10B981`, coral `#F43F5E`, gold `#FBBF24`
+- [x] Light "Crisp Porcelain & Bold Editorial Pop": white cards on `#F7F4EF`, ink `#11100E`, burnt-orange `#EA580C`
+      fill (orange *text* uses `#C2410C` for 5.2:1), emerald, cobalt `#2563EB`, rose `#E11D48`
+- [x] Every text/fill pair ≥ 4.5:1. Chart and trust palettes re-validated (all PASS). The literal emerald/rose trust
+      pair fails deutan separation (ΔE 5.6), so the trust graph uses `#10B981`/`#E11D48` (dark) and `#0D9488`/`#E11D48` (light)
+- [x] Canvas: golden wheat, glowing sapphire/amethyst crystals, coral-and-cream stalls, turquoise water and square,
+      white-ringed tokens with drop shadows
+
+**Direction 1: living storytelling & spectator controls**
+- [x] **The EchoVerse Gazette** (`Headline`, `new_headlines` in the stream): boycott start, bread ≥ +80% (re-arms below
+      +50%), rumor reaching 5 believers. Deterministic templates, checkpointed, warm-up-silent, tested
+- [x] **Follow mode**: eased 1.75× camera clamped to the map, spotlight vignette and pulsing ring, camera-aware hit-testing,
+      Prev/Next resident, Esc to release
+- [x] **Sandbox Tuning**: `POST /api/v1/sandbox` (strict) for base tax 0–50% (now persistent: shocks override, then
+      restore it), base bread price, and stimulus/fine via `Economy.grant` (money-conserving, wallet floor at 0)
+
+**Direction 2: reproducible multi-seed benchmark**
+- [x] `backend/experiments/run_benchmark.py`: seeds 42/101/202/303/404 × Baseline/Drought/Stimulus/Gold Rush × 6 days,
+      mean ± std for bread inflation, Gini, avg trust, betrayal rate and boycotts. Results embedded in the README,
+      raw runs in `experiments/results.json`. Determinism guarded by `tests/test_benchmark.py`
+
 ## Phase 4: Persistent Memory ⏳
 
 - [ ] Append-only event log (SQLite via `aiosqlite`): ticks, decisions, shocks, posts

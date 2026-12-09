@@ -18,9 +18,12 @@ interface Props {
   onSelect: (id: string) => void;
   /** Checkpoint tick being viewed in time travel (null = live). */
   historyTick: number | null;
+  following: boolean;
+  onFollow: () => void;
+  onStep: (dir: -1 | 1) => void;
 }
 
-export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick }: Props) {
+export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick, following, onFollow, onStep }: Props) {
   const thinking = world.cognition.thinking.length;
   // While scrubbing, the graph is the one from that checkpoint (static → poll slowly).
   const network = usePolling(() => api.network(historyTick), tab === "network", historyTick === null ? 2000 : 60000, historyTick);
@@ -50,7 +53,7 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect, his
           >
             {t.id === "inspector" && selected ? "◉ " : ""}
             {t.label}
-            {t.badge && <span className={`pulse-soft ml-1 ${tab === t.id ? "text-bg" : "text-accent"}`}>{t.badge}</span>}
+            {t.badge && <span className={`pulse-soft ml-1 ${tab === t.id ? "text-bg" : "text-accent-ink"}`}>{t.badge}</span>}
           </button>
         ))}
       </nav>
@@ -72,6 +75,9 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect, his
             rumors={world.rumors}
             bread={{ price: world.market.prices.bread, base: world.market.base_prices.bread }}
             onSelect={onSelect}
+            following={following}
+            onFollow={onFollow}
+            onStep={onStep}
           />
         )}
         {tab === "economy" && <EconomyChart history={world.history} market={world.market} trades={world.trades} />}

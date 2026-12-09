@@ -28,6 +28,7 @@ const MARKER_META: Record<MarkerKind, { label: string; glyph: string }> = {
   betrayal: { label: "Betrayal", glyph: "│" },
   boycott: { label: "Boycott", glyph: "■" },
   fork: { label: "Fork", glyph: "●" },
+  sandbox: { label: "Sandbox", glyph: "▲" },
 };
 
 /** HTML (not SVG) so shapes stay crisp while the track stretches horizontally. */
@@ -38,6 +39,13 @@ function MarkerShape({ m, left, color }: { m: TimelineMarker; left: string; colo
       return <span className={`${base} bottom-[3px] h-2 w-2 rotate-45 rounded-[1px]`} style={{ left, background: color }} />;
     case "boycott":
       return <span className={`${base} bottom-[3px] h-2 w-2 rounded-[2px]`} style={{ left, background: color }} />;
+    case "sandbox":
+      return (
+        <span
+          className={`${base} bottom-[3px] h-0 w-0 border-x-[5px] border-b-[8px] border-x-transparent`}
+          style={{ left, borderBottomColor: color }}
+        />
+      );
     case "fork":
       return <span className={`${base} bottom-[2px] h-2.5 w-2.5 rounded-full bg-surface-solid`} style={{ left, boxShadow: `0 0 0 2px ${color}` }} />;
     default:
@@ -63,6 +71,7 @@ export default function TimelineScrubber({
     betrayal: TRUST_COLOR[theme].betrayal,
     boycott: "var(--accent)",
     fork: "var(--ink)",
+    sandbox: "var(--cobalt)",
   };
 
   const spark = useMemo(() => {

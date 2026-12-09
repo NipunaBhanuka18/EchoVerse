@@ -28,12 +28,12 @@ const POST_KIND: Record<SocialPost["kind"], string> = {
 function Avatar({ name, role, size = 32 }: { name: string; role: AgentRole | null; size?: number }) {
   return (
     <span
-      className="grid shrink-0 place-items-center rounded-full font-black text-[#181512] shadow-sm ring-2 ring-[var(--surface-solid)]"
+      className="grid shrink-0 place-items-center rounded-full font-black text-[#11100e] shadow-sm ring-2 ring-[var(--surface-solid)]"
       style={{
         width: size,
         height: size,
         fontSize: size * 0.42,
-        background: role ? `linear-gradient(160deg, #fff 0%, ${ROLE_COLOR[role]} 35%)` : "linear-gradient(135deg,#e0b25c,#d97742)",
+        background: role ? `linear-gradient(160deg, #fff 0%, ${ROLE_COLOR[role]} 35%)` : "linear-gradient(135deg,#fbbf24,#ff7a2f)",
       }}
     >
       {role ? name[0] : "⚡"}
@@ -93,7 +93,7 @@ function ChatCard({ c, onSelect }: { c: Conversation; onSelect: (id: string) => 
         <MoodPill mood={c.speaker_mood} />
         {c.listener_id && <TrustBadge delta={c.trust_delta} betrayal={c.kind === "betrayal"} />}
         {c.source === "gemini" && (
-          <span className="rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-bold text-accent">✦ Gemini</span>
+          <span className="rounded-full bg-accent/12 px-1.5 py-0.5 text-[10px] font-bold text-accent-ink">✦ Gemini</span>
         )}
         <span className="ml-auto">
           <Stamp day={c.day} hour={c.hour} minute={c.minute} />
@@ -216,7 +216,7 @@ function PostCard({ p, onSelect }: { p: SocialPost; onSelect: (id: string) => vo
       <p className="mt-1.5 pl-[38px] text-[13px] leading-snug text-ink">{p.content}</p>
       <div className="mt-1 flex items-center gap-2 pl-[38px]">
         <Stamp day={p.day} hour={p.hour} minute={p.minute} />
-        {p.source === "gemini" && <span className="text-[10px] font-bold text-accent">✦ Gemini</span>}
+        {p.source === "gemini" && <span className="text-[10px] font-bold text-accent-ink">✦ Gemini</span>}
       </div>
     </article>
   );
@@ -232,7 +232,7 @@ function Thinking({ ids, agents }: { ids: string[]; agents: AgentState[] }) {
           <Avatar key={a.id} name={a.name} role={a.role} size={24} />
         ))}
       </div>
-      <span className="text-[12px] font-semibold text-accent">
+      <span className="text-[12px] font-semibold text-accent-ink">
         {who.map((a) => a.name.split(" ")[0]).join(", ")} {who.length > 1 ? "are" : "is"} thinking
       </span>
       <span className="flex gap-0.5">
@@ -240,7 +240,7 @@ function Thinking({ ids, agents }: { ids: string[]; agents: AgentState[] }) {
           <span key={i} className="typing-dot h-1.5 w-1.5 rounded-full bg-accent" style={{ animationDelay: `${i * 0.15}s` }} />
         ))}
       </span>
-      <span className="ml-auto text-[10px] font-bold text-accent">✦ Gemini</span>
+      <span className="ml-auto text-[10px] font-bold text-accent-ink">✦ Gemini</span>
     </div>
   );
 }

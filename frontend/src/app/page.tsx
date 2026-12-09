@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Backdrop from "@/components/Backdrop";
+import GazetteBanner from "@/components/GazetteBanner";
 import GodModeDock from "@/components/GodModeDock";
 import HudBar from "@/components/HudBar";
 import RightPanel, { type Tab } from "@/components/RightPanel";
@@ -9,6 +10,7 @@ import ScenarioToast from "@/components/ScenarioToast";
 import TimelineScrubber from "@/components/TimelineScrubber";
 import TownCanvas from "@/components/TownCanvas";
 import XRayOverlay from "@/components/XRayOverlay";
+import { useGazette } from "@/hooks/useGazette";
 import { usePolling } from "@/hooks/usePolling";
 import { useScenario } from "@/hooks/useScenario";
 import { useTheme } from "@/hooks/useTheme";
@@ -40,10 +42,30 @@ export default function Home() {
     ? Math.min(1, live.active_shocks.length * 0.35 + live.boycotts.length * 0.45 + (live.cognition.thinking.length ? 0.1 : 0))
     : 0;
 
+  const [follow, setFollow] = useState(false);
   const select = useCallback((id: string | null) => {
     setSelectedId(id);
     if (id) setTab("inspector");
+    else setFollow(false);
   }, []);
+  // Spectator mode: Prev / Next cycle through residents (and keep following if locked).
+  const ids = useMemo(() => (live?.agents ?? []).map((a) => a.id).sort(), [live?.agents]);
+  const step = useCallback(
+    (dir: -1 | 1) => {
+      if (!ids.length) return;
+      const i = selectedId ? ids.indexOf(selectedId) : -1;
+      select(ids[(i + dir + ids.length) % ids.length]);
+    },
+    [ids, selectedId, select],
+  );
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFollow(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const gazette = useGazette(live);
   const ui = useMemo(() => ({ select, setTab }), [select]);
   const scenario = useScenario(live, travel, ui);
 
@@ -73,6 +95,19 @@ export default function Home() {
                 boycotted={world.boycotts.map((b) => b.merchant_id)}
                 frozen={!!past}
                 xray={xrayOn && !past ? xray.data : null}
+                followId={follow && !past ? selectedId : null}
+              />
+            )}
+            {gazette.headline && !past && (
+              <GazetteBanner
+                headline={gazette.headline}
+                onDismiss={gazette.dismiss}
+                onInspect={() => {
+                  const h = gazette.headline!;
+                  if (h.subject_id) select(h.subject_id);
+                  setTab(h.kind === "inflation" ? "economy" : "network");
+                  gazette.dismiss();
+                }}
               />
             )}
             {world && !past && (
@@ -81,9 +116,10 @@ export default function Home() {
                 onToggle={() => setXrayOn((v) => !v)}
                 agentName={selected?.name ?? null}
                 xray={xray.data?.agent_id === selectedId ? xray.data : null}
+                pushed={!!gazette.headline}
               />
             )}
-            {scenario.toast && <ScenarioToast toast={scenario.toast} />}
+            {scenario.toast && <ScenarioToast toast={scenario.toast} pushed={!!gazette.headline && !past} />}
             {(world?.active_shocks.length || world?.boycotts.length) ? (
               <div className="pointer-events-none absolute bottom-6 left-6 flex flex-col items-start gap-1.5">
                 {world.active_shocks.map((s) => (
@@ -101,7 +137,7 @@ export default function Home() {
             {past ? (
               <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2">
                 <span className="glass pop-in inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold text-ink">
-                  <span className="text-accent">⟲</span> Viewing the past · {fmtClock(past.clock.day, past.clock.hour, past.clock.minute)}
+                  <span className="text-accent-ink">⟲</span> Viewing the past · {fmtClock(past.clock.day, past.clock.hour, past.clock.minute)}
                   <span className="text-ink-3">· live sim continues</span>
                 </span>
               </div>
@@ -126,7 +162,12 @@ export default function Home() {
               onResume={travel.resume}
             />
           )}
-          <GodModeDock selected={selected} activeShocks={live?.active_shocks ?? []} tick={live?.clock.tick ?? 0} />
+          <GodModeDock
+            selected={selected}
+            activeShocks={live?.active_shocks ?? []}
+            tick={live?.clock.tick ?? 0}
+            market={live?.market ?? null}
+          />
         </section>
         {world ? (
           <RightPanel
@@ -136,6 +177,9 @@ export default function Home() {
             selected={selected}
             onSelect={select}
             historyTick={past ? travel.previewTick : null}
+            following={follow && !!selectedId}
+            onFollow={() => setFollow((f) => !f)}
+            onStep={step}
           />
         ) : (
           <aside className="glass mb-3 mr-3 grid place-items-center rounded-2xl text-sm text-ink-3">

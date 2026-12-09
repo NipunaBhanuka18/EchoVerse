@@ -31,11 +31,11 @@ export default function ThemeToggle() {
           cy="12"
           r={dark ? 8 : 5}
           mask="url(#moon-mask)"
-          fill={dark ? "#e9d8b4" : "#d97742"}
+          fill={dark ? "#fbbf24" : "#ea580c"}
           style={{ transition: "r .5s cubic-bezier(.34,1.56,.64,1), fill .4s" }}
         />
         <g
-          stroke="#d97742"
+          stroke="#ea580c"
           strokeWidth="2"
           strokeLinecap="round"
           style={{

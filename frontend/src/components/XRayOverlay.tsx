@@ -8,16 +8,18 @@ interface Props {
   onToggle: () => void;
   agentName: string | null;
   xray: XRayView | null;
+  /** Move down while the Gazette banner occupies the top of the map. */
+  pushed?: boolean;
 }
 
 /** Toggle chip + readout for the X-Ray mode (classical search & BDI internals). */
-export default function XRayOverlay({ enabled, onToggle, agentName, xray }: Props) {
+export default function XRayOverlay({ enabled, onToggle, agentName, xray, pushed = false }: Props) {
   const utilities = Object.entries(xray?.utilities ?? {}).sort((a, b) => b[1] - a[1]) as [IntentionGoal, number][];
   const top = utilities[0]?.[1] ?? 1;
   const intent = xray?.intention;
 
   return (
-    <div className="absolute right-6 top-6 z-10 flex w-[244px] flex-col items-end gap-2">
+    <div className={`absolute right-6 z-10 flex w-[244px] flex-col items-end gap-2 ${pushed ? "top-[150px]" : "top-6"}`}>
       <button
         onClick={onToggle}
         aria-pressed={enabled}
@@ -41,7 +43,7 @@ export default function XRayOverlay({ enabled, onToggle, agentName, xray }: Prop
               {xray && xray.path.length > 1 ? (
                 <div className="grid grid-cols-3 gap-1 tabular-nums">
                   <span>
-                    <b className="text-accent">{xray.path.length - 1}</b> steps
+                    <b className="text-accent-ink">{xray.path.length - 1}</b> steps
                   </span>
                   <span>
                     <b>{xray.explored.length}</b> explored
@@ -62,7 +64,7 @@ export default function XRayOverlay({ enabled, onToggle, agentName, xray }: Prop
                 <p className="mb-1 text-ink-2">
                   {GOAL_META[intent.goal].icon} <b className="text-ink">{GOAL_META[intent.goal].label}</b> ·{" "}
                   {intent.plan.map((s, i) => (
-                    <span key={i} className={i === intent.step ? "font-semibold text-accent" : i < intent.step ? "text-ink-3 line-through" : ""}>
+                    <span key={i} className={i === intent.step ? "font-semibold text-accent-ink" : i < intent.step ? "text-ink-3 line-through" : ""}>
                       {i ? " → " : ""}
                       {STEP_LABEL[s] ?? s}
                     </span>

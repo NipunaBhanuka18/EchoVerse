@@ -54,6 +54,7 @@ from app.schemas.world import (
     Desires,
     Effect,
     GodModeEvent,
+    Headline,
     HistoryFrame,
     HistoryTimeline,
     MarketPoint,
@@ -62,6 +63,8 @@ from app.schemas.world import (
     ResourceType,
     Rumor,
     RumorHop,
+    SandboxAck,
+    SandboxCommand,
     ScenarioAck,
     ShockType,
     SocialPost,
@@ -98,6 +101,12 @@ ENERGY_AWAKE, ENERGY_WORK, ENERGY_SLEEP = 0.05, 0.08, 0.2
 BREAD_SATIETY = 35.0
 HUNGRY_AT = 60.0
 BUY_QTY = 2
+DEFAULT_TAX = 0.05
+# "The EchoVerse Gazette": front-page triggers (deterministic, no LLM).
+INFLATION_ALERT = 1.8  # bread ≥ +80% over its base price…
+INFLATION_REARM = 1.5  # …and re-arms only after falling back below +50% (no spam)
+RUMOR_HEADLINE_REACH = 5
+MAX_HEADLINES = 30
 BOYCOTT_TICKS = game_theory.BOYCOTT_HOURS * TICKS_PER_HOUR
 BOYCOTT_GRACE_TICKS = game_theory.BOYCOTT_COOLDOWN_HOURS * TICKS_PER_HOUR
 
@@ -193,6 +202,9 @@ class WorldEngine:
         self.boycotts: dict[str, Boycott] = {}
         self._boycott_grace: dict[str, int] = {}  # merchant id → tick a new boycott may form
         self.cartel: str | None = None  # "Bread Cartel" scenario: this merchant has cornered the bread trade
+        self.base_tax = DEFAULT_TAX  # sandbox-tunable; a TAX_HIKE shock temporarily overrides it
+        self.headlines: deque[Headline] = deque(maxlen=MAX_HEADLINES)
+        self._inflation_alert = False
         self.timeline = Timeline()
         self._seq = 0
         self._tax_override: float | None = None
@@ -201,6 +213,7 @@ class WorldEngine:
         self._new_convos: list[Conversation] = []
         self._new_trades: list[TradeEvent] = []
         self._new_points: list[MarketPoint] = []
+        self._new_headlines: list[Headline] = []
         self._effects: list[Effect] = []
         self.gatekeeper.reset_cooldowns()
 
@@ -251,6 +264,8 @@ class WorldEngine:
         self.bubbles.clear()
         self.boycotts.clear()
         self._boycott_grace.clear()
+        self.headlines.clear()
+        self._inflation_alert = False
         self._adjacent = set()
         self._drain_pending()
 
@@ -356,6 +371,8 @@ class WorldEngine:
         self.economy.tick_decay()
         self.economy.set_money_factor(sum(a.wallet for a in self.agents.values()), self._reference_wallets)
         self.economy.update_prices()
+        if not self._warming:
+            self._check_inflation()
 
         self._detect_encounters()
 
@@ -823,8 +840,16 @@ class WorldEngine:
             return
         rid = unknown[-1]
         self._learn_rumor(listener, rid)
-        self.rumors[rid].reach += 1
-        self.rumors[rid].hops.append(RumorHop(source=speaker.id, target=listener.id, tick=self.tick))
+        r = self.rumors[rid]
+        r.reach += 1
+        r.hops.append(RumorHop(source=speaker.id, target=listener.id, tick=self.tick))
+        if r.reach == RUMOR_HEADLINE_REACH:
+            origin = self.agents.get(r.origin_id)
+            text = r.text if len(r.text) <= 60 else r.text[:57] + "…"
+            self._headline("rumor", f"WHISPERS GRIP ECHOVERSE: “{text}”",
+                           f"{r.reach} residents now believe it, {len(r.hops)} retellings since "
+                           f"{origin.name.split()[0] if origin else 'someone'} first heard it.",
+                           r.subject_id)
         self._effect("rumor", listener.id, "💬 rumor")
 
     def _learn_rumor(self, a: AgentState, rid: str) -> None:
@@ -923,7 +948,7 @@ class WorldEngine:
         if ShockType.TAX_HIKE in active and self._tax_override is not None:
             e.tax_rate = self._tax_override
         else:
-            e.tax_rate, self._tax_override = 0.05, None
+            e.tax_rate, self._tax_override = self.base_tax, None
 
     # ══ Emergent trade boycotts ═══════════════════════════════════════════════
     def _update_boycotts(self) -> None:
@@ -959,6 +984,9 @@ class WorldEngine:
                    "system", "engine")
         self._mark("boycott", f"Boycott of {first} ({verdict.avg_trust:+.2f})")
         self._effect("boycott", merchant.id, "⛔ boycotted")
+        self._headline("boycott", f"TOWN TURNS ITS BACK ON {merchant.name.upper()}",
+                       f"{verdict.voters} villagers declare a {game_theory.BOYCOTT_HOURS}-hour trade boycott "
+                       f"as trust in the merchant sinks to {verdict.avg_trust:+.2f}.", merchant.id)
         self._remember(merchant, f"The whole town is boycotting my stall (trust {verdict.avg_trust:+.2f}).")
         # Exactly one cognition request per boycott: the Herald's news bulletin.
         reporter = next((a for a in sorted(self.agents.values(), key=lambda a: a.id)
@@ -969,6 +997,61 @@ class WorldEngine:
                 grievance=f"{verdict.voters} villagers distrust {merchant.name} "
                           f"(average trust {verdict.avg_trust:+.2f}) after repeated market betrayals.",
             ))
+
+    # ══ The EchoVerse Gazette ═════════════════════════════════════════════════
+    def _headline(self, kind: str, headline: str, dek: str, subject: str | None = None) -> None:
+        c = self.clock
+        self._seq += 1
+        h = Headline(id=self._seq, tick=self.tick, day=c.day, hour=c.hour, minute=c.minute,
+                     kind=kind, headline=headline[:120], dek=dek[:240], subject_id=subject)  # type: ignore[arg-type]
+        self.headlines.append(h)
+        self._new_headlines.append(h)
+
+    def _check_inflation(self) -> None:
+        e = self.economy
+        ratio = e.prices[BREAD] / e.base_prices[BREAD]
+        if not self._inflation_alert and ratio >= INFLATION_ALERT:
+            self._inflation_alert = True
+            self._headline("inflation", f"BREAD SOARS {100 * (ratio - 1):.0f}% ABOVE NORMAL",
+                           f"A loaf now costs {e.prices[BREAD]:.2f}c (normal {e.base_prices[BREAD]:.2f}c). "
+                           f"Supply {e.supply[BREAD]:.0f} against demand {e.demand(BREAD):.0f}.")
+        elif self._inflation_alert and ratio < INFLATION_REARM:
+            self._inflation_alert = False
+
+    # ══ Sandbox tuning (God Mode) ═════════════════════════════════════════════
+    def apply_sandbox(self, cmd: SandboxCommand) -> SandboxAck:
+        """Live policy levers. Money moves only through `Economy.grant`."""
+        applied: list[str] = []
+        e = self.economy
+        if cmd.tax_rate is not None:
+            self.base_tax = round(cmd.tax_rate, 4)
+            applied.append(f"Base tax set to {self.base_tax:.0%}")
+        if cmd.bread_base_price is not None:
+            e.base_prices[BREAD] = round(cmd.bread_base_price, 2)
+            applied.append(f"Base bread price set to {e.base_prices[BREAD]:.2f}c")
+        wallet = None
+        if cmd.grant is not None:
+            a = self.agents.get(cmd.grant.agent_id)
+            if a is None:
+                raise KeyError(cmd.grant.agent_id)
+            moved = e.grant(cmd.grant.amount, a.wallet)
+            a.wallet = round(a.wallet + moved, 4)
+            wallet = round(a.wallet, 2)
+            first = a.name.split()[0]
+            if moved >= 0:
+                applied.append(f"Stimulus: +{moved:.0f}c to {first}")
+                self._effect("coins", a.id, f"+{moved:.0f}c")
+                self._remember(a, f"Received {moved:.0f}c from the treasury.")
+            else:
+                applied.append(f"Fine: {moved:.0f}c from {first}")
+                self._effect("spend", a.id, f"{moved:.0f}c")
+                self._remember(a, f"Fined {-moved:.0f}c by the council.")
+        self._refresh_shocks()  # apply the new base tax immediately (unless a TAX_HIKE overrides it)
+        for line in applied:
+            self._post("council", "Town Council", None, f"Sandbox: {line}.", "system", "engine")
+        self._mark("sandbox", "; ".join(applied))
+        return SandboxAck(applied=applied, tax_rate=e.tax_rate, base_tax_rate=self.base_tax,
+                          bread_base_price=e.base_prices[BREAD], treasury=round(e.treasury, 2), wallet=wallet)
 
     # ══ Time travel ═══════════════════════════════════════════════════════════
     def _mark(self, kind: str, label: str) -> None:
@@ -1007,6 +1090,9 @@ class WorldEngine:
             "boycotts": dict(self.boycotts),
             "boycott_grace": dict(self._boycott_grace),
             "cartel": self.cartel,
+            "base_tax": self.base_tax,
+            "headlines": tuple(self.headlines),
+            "inflation_alert": self._inflation_alert,
             "seq": self._seq,
             "tax_override": self._tax_override,
             "adjacent": frozenset(self._adjacent),
@@ -1037,6 +1123,9 @@ class WorldEngine:
         self.boycotts = dict(st["boycotts"])
         self._boycott_grace = dict(st["boycott_grace"])
         self.cartel = st["cartel"]
+        self.base_tax = st["base_tax"]
+        self.headlines = deque(st["headlines"], maxlen=MAX_HEADLINES)
+        self._inflation_alert = st["inflation_alert"]
         self._seq = st["seq"]
         self._tax_override = st["tax_override"]
         self._adjacent = set(st["adjacent"])
@@ -1061,7 +1150,7 @@ class WorldEngine:
             tick=cp.tick, paused=True, agents=st["agents"].values(), economy=st["economy"],
             history=st["history"], posts=st["posts"], conversations=st["conversations"], trades=st["trades"],
             bubbles=st["bubbles"].values(), rumors=st["rumors"].values(), shocks=st["shocks"],
-            boycotts=st["boycotts"].values(),
+            boycotts=st["boycotts"].values(), headlines=st["headlines"],
         )
 
     # ══ X-Ray: classical internals of one agent ═══════════════════════════════
@@ -1181,14 +1270,15 @@ class WorldEngine:
             tick=self.tick, paused=self.paused, agents=self.agents.values(), economy=self.economy,
             history=self.history, posts=self.posts, conversations=self.conversations, trades=self.trades,
             bubbles=self.bubbles.values(), rumors=self.rumors.values(), shocks=self.shocks,
-            boycotts=self.boycotts.values(),
+            boycotts=self.boycotts.values(), headlines=self.headlines,
         )
 
     def _build_snapshot(self, *, tick: int, paused: bool, agents: Iterable[AgentState], economy: Economy,
                         history: Iterable[MarketPoint], posts: Iterable[SocialPost],
                         conversations: Iterable[Conversation], trades: Iterable[TradeEvent],
                         bubbles: Iterable[SpeechBubble], rumors: Iterable[Rumor],
-                        shocks: Iterable[ActiveShock], boycotts: Iterable[Boycott]) -> WorldSnapshot:
+                        shocks: Iterable[ActiveShock], boycotts: Iterable[Boycott],
+                        headlines: Iterable[Headline]) -> WorldSnapshot:
         return WorldSnapshot(
             clock=clock_at(tick),
             paused=paused,
@@ -1203,11 +1293,13 @@ class WorldEngine:
             rumors=[r.model_copy(deep=True) for r in rumors],
             active_shocks=list(shocks),
             boycotts=list(boycotts),
+            headlines=list(headlines)[-10:],
             cognition=self.gatekeeper.meter(),
         )
 
     def _drain_pending(self) -> None:
         self._new_points, self._new_posts, self._new_convos, self._new_trades, self._effects = [], [], [], [], []
+        self._new_headlines = []
 
     def delta(self) -> WorldDelta:
         d = WorldDelta(
@@ -1226,6 +1318,7 @@ class WorldEngine:
             new_posts=self._new_posts,
             new_conversations=self._new_convos,
             new_trades=self._new_trades,
+            new_headlines=self._new_headlines,
             effects=self._effects[-MAX_EFFECTS_PER_FRAME:],
             bubbles=list(self.bubbles.values()),
             rumors=list(self.rumors.values()),

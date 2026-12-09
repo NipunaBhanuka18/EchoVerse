@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import SandboxPopover from "./SandboxPopover";
 import { api } from "@/lib/api";
-import type { ActiveShock, AgentState, ShockType } from "@/lib/types";
+import type { ActiveShock, AgentState, MarketState, ShockType } from "@/lib/types";
 
 const SHOCKS: { type: ShockType; label: string; icon: string; hint: string; grad: string }[] = [
   { type: "DROUGHT", label: "Drought", icon: "☀", hint: "Farm output −50% for 2 days", grad: "from-amber-600 to-orange-800" },
@@ -15,9 +16,10 @@ interface Props {
   selected: AgentState | null;
   activeShocks: ActiveShock[];
   tick: number;
+  market: MarketState | null;
 }
 
-export default function GodModeDock({ selected, activeShocks, tick }: Props) {
+export default function GodModeDock({ selected, activeShocks, tick, market }: Props) {
   const [rumor, setRumor] = useState("");
   const [toast, setToast] = useState<{ ok: boolean; text: string; key: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,7 @@ export default function GodModeDock({ selected, activeShocks, tick }: Props) {
     // pl-16 keeps the label clear of the Next.js dev indicator in the bottom-left corner.
     <div className="glass relative z-10 mx-3 mb-3 rounded-2xl py-2.5 pl-16 pr-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-display mr-1 text-[15px] italic text-accent">
+        <span className="font-display mr-1 text-[15px] italic text-accent-ink">
           God Mode
         </span>
         {SHOCKS.map((s) => {
@@ -65,13 +67,25 @@ export default function GodModeDock({ selected, activeShocks, tick }: Props) {
               </span>
               <span className="relative">{s.label}</span>
               {active?.expires_tick != null && (
-                <span className="relative rounded-md bg-accent/15 px-1.5 text-[10px] font-bold text-accent">
+                <span className="relative rounded-md bg-accent/15 px-1.5 text-[10px] font-bold text-accent-ink">
                   {Math.ceil((active.expires_tick - tick) / 60)}h
                 </span>
               )}
             </button>
           );
         })}
+
+        {market && (
+          <SandboxPopover
+            market={market}
+            selected={selected}
+            hikeActive={activeShocks.some((s) => s.type === "TAX_HIKE")}
+            onResult={(ok, text) => {
+              setToast({ ok, text, key: Date.now() });
+              setTimeout(() => setToast(null), 3500);
+            }}
+          />
+        )}
 
         <form
           className="ml-auto flex min-w-[300px] flex-1 items-center gap-2"

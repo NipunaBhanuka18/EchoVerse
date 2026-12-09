@@ -1,6 +1,6 @@
 # EchoVerse-Sim
 
-*Emergent Multi-Agent Society & Economy Sandbox powered by Deterministic Physics & Event-Triggered LLM Cognition*
+*A deterministic, neuro-symbolic multi-agent social and economic simulation with event-triggered LLM cognition.*
 
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -160,8 +160,28 @@ npm install
 npm run dev                        # http://localhost:3000
 ```
 
-Toggle **☀ / 🌙** in the HUD to switch between **Warm Alabaster** (light) and
-**Obsidian & Espresso** (dark). Your choice is saved in `localStorage`.
+Toggle **☀ / 🌙** in the HUD to switch between **Crisp Porcelain** (light:
+white cards on warm cream, bold orange / emerald / cobalt / rose pop) and
+**Deep Obsidian** (dark: espresso-charcoal cards, vivid tangerine, emerald,
+coral and gold). Your choice is saved in `localStorage`. Chart and trust
+colors are checked with a colorblind-safety validator, and every text-on-fill
+pair meets WCAG AA (4.5:1).
+
+**The EchoVerse Gazette:** a breaking-news banner drops over the map when a
+trade boycott begins, bread inflation crosses **+80%** (it re-arms below +50%,
+so it can't spam), or a rumor reaches **5** residents. Headlines come from
+deterministic templates at $0. **Inspect →** jumps to the merchant, the
+Economy tab or the gossip graph.
+
+**Spectator mode:** in the Inspector, **◎ Follow** locks a zoomed camera onto
+the resident and spotlights them with a pulsing ring. **◀ Prev / Next ▶**
+cycle through the town, and **Esc** releases the camera.
+
+**Sandbox Tuning** (God Mode dock): base tax **0–50%** (a Tax Hike shock still
+overrides it while active), base bread price, and an instant **stimulus or
+fine** for the selected resident. Every coin moves through the treasury
+(`Economy.grant`), fines can't push a wallet below zero, and each change is
+posted to the feed and marked ▲ on the timeline.
 
 **Time travel:** drag the scrubber above the God Mode dock to view any of the
 last 240 game hours. The whole dashboard (map, feed, charts, trust graph)
@@ -222,7 +242,8 @@ Telemetry**:
 ### Tests & build
 
 ```bash
-cd backend  && uv run pytest        # 183 tests: A*, economy, BDI, game theory, boycotts, rumors, time travel, network, X-Ray, scenarios, brains, gatekeeper, engine, API
+cd backend  && uv run pytest        # 196 tests: A*, economy, BDI, game theory, boycotts, rumors, time travel, network, X-Ray, scenarios, Gazette, sandbox, benchmark, brains, gatekeeper, engine, API
+cd backend  && uv run python -m experiments.run_benchmark   # 20 deterministic 6-day runs (~80 s)
 cd frontend && npm run build        # type-checks and builds the dashboard
 ```
 
@@ -242,6 +263,7 @@ cd frontend && npm run build        # type-checks and builds the dashboard
 | `POST` | `/api/v1/replay/{tick}` | fork: restore that checkpoint, drop later checkpoints, resume. Broadcasts a fresh `snapshot` |
 | `GET` | `/api/v1/network` | `TrustNetwork`: nodes, directed trust edges, rumor paths, polarization, density. `?tick=` for a past checkpoint |
 | `GET` | `/api/v1/telemetry` | `TelemetryReport`: the meter, the last 40 live LLM calls, and the cost comparison vs. a naive every-tick loop |
+| `POST` | `/api/v1/sandbox` | `{"tax_rate"?: 0–0.5, "bread_base_price"?: 1–20, "grant"?: {"agent_id", "amount": ±500}}`: live policy levers |
 | `GET` | `/api/v1/agents/{id}/xray` | `XRayView`: live A\* route, explored and frontier tiles, path cost, intention, BDI option utilities |
 | `POST` | `/api/v1/scenarios/{name}` | `bread_cartel` \| `drought_fork`: deterministic setup for a guided showcase. Returns the steps and the fork checkpoint |
 
@@ -286,6 +308,40 @@ Calibration (6-day headless runs, mock brain, production warm-up):
 Boycotts emerge under stress or rumor, the market recovers to base afterwards,
 and a quiet town stays peaceful (the trade split is unchanged: 76% fair).
 
+## Empirical Simulation Results
+
+A reproducible multi-seed benchmark
+([`backend/experiments/run_benchmark.py`](backend/experiments/run_benchmark.py)):
+5 seeds × 4 scenarios × 6 game days, deterministic, mock brain, $0. The same
+seed and the same code give identical numbers (two separate runs matched to
+the last digit), and `tests/test_benchmark.py` guards that.
+
+| Scenario | Bread Inflation (%) | Wealth Gini | Avg Trust | Betrayal Rate (%) | Emergent Boycotts |
+|---|---:|---:|---:|---:|---:|
+| Baseline | 9.0 ± 6.8 | 0.188 ± 0.029 | 0.141 ± 0.018 | 16.8 ± 5.9 | 0.0 ± 0.0 |
+| Drought | 87.5 ± 5.7 | 0.372 ± 0.039 | 0.116 ± 0.030 | 21.7 ± 9.5 | 0.2 ± 0.4 |
+| Stimulus | 13.2 ± 5.3 | 0.116 ± 0.007 | 0.138 ± 0.008 | 17.8 ± 2.8 | 0.0 ± 0.0 |
+| Gold Rush | 13.7 ± 3.7 | 0.324 ± 0.010 | 0.119 ± 0.014 | 21.4 ± 3.5 | 0.0 ± 0.0 |
+
+*Mean ± sample std over 5 seeds [42, 101, 202, 303, 404], 6 game days each, `BRAIN_MODE=mock`, production warm-up. Reproduce with `cd backend && uv run python -m experiments.run_benchmark`.*
+
+**Metric definitions.** *Bread inflation* is the mean hourly bread price over
+the run relative to the base price. *Gini* is wallet inequality at the end of
+the run. *Avg trust* is the mean of every directed opinion (−1…+1).
+*Betrayal rate* is the share of bargaining rounds where one side defected on
+a cooperator (plain stall purchases excluded). *Emergent boycotts* counts
+boycotts formed per run.
+
+**Reading it.**
+- **Drought** nearly doubles the average bread price (+87.5%) and wealth
+  inequality (Gini 0.19 → 0.37). Producers' wages are price-indexed while
+  everyone else pays more.
+- **Stimulus** leaves prices close to baseline (demand scales with
+  √money supply) but makes the town markedly more equal (Gini 0.12).
+- **Gold Rush** concentrates wealth in the miners (Gini 0.32).
+- **Boycotts** remain rare, stress-driven events: 1 in 5 drought runs, none
+  otherwise.
+
 ## Roadmap
 
 | Phase | Theme | Status |
@@ -294,6 +350,7 @@ and a quiet town stays peaceful (the trade split is unchanged: 76% fair).
 | **1** | Cognitive Gatekeeper & Gossip Propagation: encounter gating, budget meter, mock/Gemini brains, trust, rumors | ✅ Done |
 | **2** | Neuro-Symbolic Minds, God Mode Shocks & Inflation Analytics: BDI architecture, repeated-PD bargaining, betrayal cognition, shock library, warm-up, trade analytics, dual-theme studio UI | ✅ Done |
 | **3** | Time Travel, Coalitions & Editorial UI: hourly checkpoints with scrub & fork, emergent trade boycotts, trust-network analytics, neural telemetry, Gemini 3.5 migration, Obsidian/Alabaster themes | ✅ Done |
+| **3.5** | Spectator & Science: The EchoVerse Gazette, Follow mode, Sandbox Tuning, vivid high-contrast palettes, reproducible multi-seed benchmark | ✅ Done |
 | **4** | Persistent Memory: SQLite event log, save/load worlds, memory summarisation | ⏳ Planned |
 
 The full checklist is in [`docs/ROADMAP.md`](docs/ROADMAP.md). Engineering

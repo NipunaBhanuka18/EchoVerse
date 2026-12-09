@@ -89,7 +89,7 @@ function ScenarioMenu({ onStart, running }: { onStart: (n: ScenarioName) => void
               }}
               className="flex w-full gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-surface-2"
             >
-              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent">{sc.icon}</span>
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/12 text-accent-ink">{sc.icon}</span>
               <span>
                 <span className="font-display block text-[13px] text-ink">{sc.title}</span>
                 <span className="block text-[11px] leading-snug text-ink-3">{sc.blurb}</span>
@@ -126,7 +126,7 @@ export default function HudBar({ world, status, onScenario, scenarioRunning }: H
         </div>
         <div className="leading-tight">
           <div className="font-display text-[17px] tracking-tight text-ink">
-            Echo<span className="italic text-accent">Verse</span>
+            Echo<span className="italic text-accent-ink">Verse</span>
           </div>
           <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-ink-3">
             <span
@@ -149,7 +149,7 @@ export default function HudBar({ world, status, onScenario, scenarioRunning }: H
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <ScenarioMenu onStart={onScenario} running={scenarioRunning} />
             <span
-              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ring-1 ${live ? "bg-accent/12 text-accent ring-accent/40" : "bg-surface-2 text-ink-2 ring-line"}`}
+              className={`rounded-full px-3 py-1 text-[11px] font-bold tracking-wide ring-1 ${live ? "bg-accent/12 text-accent-ink ring-accent/40" : "bg-surface-2 text-ink-2 ring-line"}`}
               title={cog?.fallback_reason ?? (live ? `${cog?.model_fast} / ${cog?.model_smart}` : "Deterministic templates, $0")}
             >
               {live ? "✦" : "◇"} BRAIN: {cog?.effective_mode.toUpperCase()}

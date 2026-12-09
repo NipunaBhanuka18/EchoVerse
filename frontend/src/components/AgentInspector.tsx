@@ -41,9 +41,35 @@ interface Props {
   rumors: Rumor[];
   bread: { price: number; base: number };
   onSelect: (id: string) => void;
+  /** Spectator mode: the canvas camera locks onto this resident. */
+  following: boolean;
+  onFollow: () => void;
+  onStep: (dir: -1 | 1) => void;
 }
 
-export default function AgentInspector({ agent, agents, rumors, bread, onSelect }: Props) {
+function SpectatorBar({ following, onFollow, onStep }: Pick<Props, "following" | "onFollow" | "onStep">) {
+  const btn = "rounded-lg px-2.5 py-1 text-[11px] font-bold ring-1 transition hover:-translate-y-0.5";
+  return (
+    <div className="flex items-center gap-1.5">
+      <button className={`${btn} bg-surface-solid text-ink ring-line`} onClick={() => onStep(-1)} aria-label="Previous resident">
+        ◀ Prev
+      </button>
+      <button
+        onClick={onFollow}
+        aria-pressed={following}
+        title={following ? "Stop following (Esc)" : "Lock the camera onto this resident"}
+        className={`${btn} flex-1 ${following ? "bg-accent text-on-accent ring-transparent shadow-[var(--glow)]" : "bg-surface-solid text-ink ring-line"}`}
+      >
+        {following ? "◉ Following · locked" : "◎ Follow"}
+      </button>
+      <button className={`${btn} bg-surface-solid text-ink ring-line`} onClick={() => onStep(1)} aria-label="Next resident">
+        Next ▶
+      </button>
+    </div>
+  );
+}
+
+export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep }: Props) {
   // The BDI stack, memories and inventory aren't in the per-tick stream: poll the detail endpoint.
   const [detail, setDetail] = useState<AgentState | null>(null);
   const id = agent?.id;
@@ -99,10 +125,11 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
 
   return (
     <div key={agent.id} className="spring-in space-y-3 p-3">
+      <SpectatorBar following={following} onFollow={onFollow} onStep={onStep} />
       {/* Identity */}
       <div className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
         <div className="flex items-start gap-3">
-          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#181512] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#11100e] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
             {agent.name[0]}
           </div>
           <div className="min-w-0">
@@ -153,7 +180,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
                 <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
                   {goal.label}
                   {intent.source === "cognition" && (
-                    <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-bold text-accent">nudged by cognition</span>
+                    <span className="rounded-full bg-accent/15 px-1.5 py-0.5 text-[9px] font-bold text-accent-ink">nudged by cognition</span>
                   )}
                 </div>
                 <div className="truncate text-[11px] text-ink-2">{intent.reason}</div>
@@ -169,7 +196,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect 
                 return (
                   <li key={i} className="flex items-center gap-1">
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${done ? "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300" : cur ? "pulse-soft bg-accent/15 text-accent ring-accent/50" : "bg-surface text-ink-3 ring-line"}`}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 transition ${done ? "bg-emerald-500/15 text-emerald-700 ring-emerald-500/30 dark:text-emerald-300" : cur ? "pulse-soft bg-accent/15 text-accent-ink ring-accent/50" : "bg-surface text-ink-3 ring-line"}`}
                     >
                       {done ? "✓ " : cur ? "▸ " : ""}
                       {STEP_LABEL[s] ?? s}

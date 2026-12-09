@@ -95,6 +95,7 @@ export function useWorldStream() {
               ? [...w.conversations, ...d.new_conversations].slice(-MAX_LOG)
               : w.conversations,
             trades: d.new_trades.length ? [...w.trades, ...d.new_trades].slice(-MAX_LOG) : w.trades,
+            headlines: d.new_headlines.length ? [...w.headlines, ...d.new_headlines].slice(-20) : w.headlines,
             bubbles: d.bubbles,
             rumors: d.rumors,
             active_shocks: d.active_shocks,

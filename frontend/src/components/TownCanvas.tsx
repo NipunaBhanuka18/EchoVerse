@@ -44,83 +44,83 @@ interface Palette {
 }
 
 const PALETTES: Record<Theme, Palette> = {
-  // Obsidian, Espresso & Crisp White
+  // Deep Obsidian & Vivid Amber/Gold
   dark: {
     terrain: {
-      g: "#15120f", r: "#231d19", w: "#0f2226", t: "#15120f", k: "#15120f",
-      F: "#211b12", M: "#1d1817", K: "#271b15", S: "#1e1a16", R: "#191513", h: "#191513",
+      g: "#111511", r: "#201b17", w: "#0b3b44", t: "#111511", k: "#111511",
+      F: "#2b2210", M: "#17142c", K: "#2b1517", S: "#0e2628", R: "#17141a", h: "#17141a",
     },
-    checker: "rgba(247,245,240,0.02)",
-    roadMark: "rgba(217,119,66,0.3)",
-    water: "#0f2226",
-    waterShine: "rgba(190,215,208,0.42)",
-    soil: "rgba(0,0,0,0.3)",
-    wheat: "#a89a4a",
-    wheatHead: "#e0b25c",
-    crystal: ["#d97742", "#e9d8b4"],
-    sparkle: "#fff6e5",
-    stall: ["#b9533a", "#e8dcc6"],
-    counter: "#3a2a20",
-    fountain: "#3a322c",
-    fountainWater: "#2c5a5d",
-    ripple: "rgba(222,236,230,0.5)",
-    tree: ["#232f1e", "#4c6440"],
-    rock: "#4a403a",
-    wall: "#2e2620",
-    roofs: ["#9a5a43", "#7a5338", "#a77a2d", "#5d6b52"],
+    checker: "rgba(250,248,245,0.025)",
+    roadMark: "rgba(255,122,47,0.45)",
+    water: "#0b3b44",
+    waterShine: "rgba(94,234,212,0.7)",
+    soil: "rgba(0,0,0,0.35)",
+    wheat: "#e3b23c",
+    wheatHead: "#ffd166",
+    crystal: ["#60a5fa", "#c084fc"],
+    sparkle: "#ffffff",
+    stall: ["#ff5a5f", "#fff4e6"],
+    counter: "#5a2a22",
+    fountain: "#24383b",
+    fountainWater: "#14b8a6",
+    ripple: "rgba(153,246,228,0.7)",
+    tree: ["#14532d", "#22c55e"],
+    rock: "#4b4452",
+    wall: "#2e2622",
+    roofs: ["#ff7a2f", "#f43f5e", "#fbbf24", "#3b82f6"],
     windowDay: "#4a4038",
-    door: "#110e0c",
-    zoneLine: "rgba(184,146,114,0.26)",
-    labelBg: "rgba(11,10,9,0.8)",
-    labelInk: "#f7f5f0",
-    agentRing: "#0b0a09",
-    shadow: "rgba(0,0,0,0.5)",
-    night: [6, 5, 4],
+    door: "#0c0a09",
+    zoneLine: "rgba(255,122,47,0.3)",
+    labelBg: "rgba(7,7,9,0.85)",
+    labelInk: "#faf8f5",
+    agentRing: "#ffffff",
+    shadow: "rgba(0,0,0,0.6)",
+    night: [5, 5, 10],
     nightMax: 0.5,
-    bubble: "#f7f5f0",
-    bubbleInk: "#181512",
-    xrayExplored: [184, 146, 114],
-    xrayFrontier: "#e0b25c",
-    xrayPath: "#d97742",
+    bubble: "#faf8f5",
+    bubbleInk: "#11100e",
+    xrayExplored: [251, 191, 36],
+    xrayFrontier: "#fbbf24",
+    xrayPath: "#ff7a2f",
   },
-  // Warm Alabaster, Crisp White & Earth Tones
+  // Crisp Porcelain & Bold Editorial Pop
   light: {
     terrain: {
-      g: "#e3e4d2", r: "#efe8db", w: "#bcd5d1", t: "#e3e4d2", k: "#e3e4d2",
-      F: "#ecdfbd", M: "#e4dbd1", K: "#f4e2d4", S: "#eee8de", R: "#f7f2ea", h: "#f7f2ea",
+      g: "#e3edd2", r: "#efe8dc", w: "#99f6e4", t: "#e3edd2", k: "#e3edd2",
+      F: "#fde7a8", M: "#e0e7ff", K: "#ffe1da", S: "#ccfbf1", R: "#fbf8f2", h: "#fbf8f2",
     },
-    checker: "rgba(255,255,255,0.3)",
-    roadMark: "rgba(120,90,60,0.25)",
-    water: "#bcd5d1",
-    waterShine: "rgba(255,255,255,0.8)",
-    soil: "rgba(120,90,40,0.16)",
-    wheat: "#9a8a3a",
-    wheatHead: "#c99a3b",
-    crystal: ["#c9785d", "#d9a441"],
+    checker: "rgba(255,255,255,0.32)",
+    roadMark: "rgba(234,88,12,0.4)",
+    water: "#99f6e4",
+    waterShine: "rgba(255,255,255,0.95)",
+    soil: "rgba(146,64,14,0.18)",
+    wheat: "#b7791f",
+    wheatHead: "#f59e0b",
+    crystal: ["#2563eb", "#9333ea"],
     sparkle: "#ffffff",
-    stall: ["#c9785d", "#ffffff"],
-    counter: "#a8836a",
-    fountain: "#d6cdbf",
-    fountainWater: "#8fb5b0",
-    ripple: "rgba(255,255,255,0.9)",
-    tree: ["#8fa37a", "#b5c49f"],
-    rock: "#b3a899",
-    wall: "#fffaf2",
-    roofs: ["#c9785d", "#d9a441", "#7f9070", "#a8836a"],
-    windowDay: "#d7e2df",
-    door: "#7a5338",
-    zoneLine: "rgba(24,21,18,0.12)",
-    labelBg: "rgba(255,255,255,0.92)",
-    labelInk: "#181512",
+    stall: ["#f43f5e", "#ffffff"],
+    counter: "#9f4a3a",
+    fountain: "#cbd5e1",
+    fountainWater: "#14b8a6",
+    ripple: "rgba(255,255,255,0.95)",
+    tree: ["#16a34a", "#4ade80"],
+    rock: "#a8a29e",
+    wall: "#ffffff",
+    roofs: ["#ea580c", "#e11d48", "#d97706", "#2563eb"],
+    windowDay: "#bae6fd",
+    door: "#7c2d12",
+    zoneLine: "rgba(17,16,14,0.16)",
+    labelBg: "rgba(255,255,255,0.94)",
+    labelInk: "#11100e",
     agentRing: "#ffffff",
-    shadow: "rgba(90,60,30,0.2)",
-    night: [30, 22, 14],
+    shadow: "rgba(17,16,14,0.25)",
+    night: [20, 18, 40],
     nightMax: 0.3,
     bubble: "#ffffff",
-    bubbleInk: "#181512",
-    xrayExplored: [111, 127, 92],
-    xrayFrontier: "#94661a",
-    xrayPath: "#b8562a",
+    bubbleInk: "#11100e",
+    xrayExplored: [37, 99, 235],
+    xrayFrontier: "#2563eb",
+    xrayPath: "#ea580c",
   },
 };
 
@@ -134,14 +134,14 @@ const ZONE_LABEL: Record<ZoneName, string> = {
 
 const EFFECT_COLOR: Record<Effect["kind"], [string, string]> = {
   // [dark, light]
-  coins: ["#e0b25c", "#94661a"],
-  spend: ["#e8836a", "#b4452a"],
-  hunger: ["#a9c48d", "#4f6b37"],
-  trade_fair: ["#38ab91", "#12876f"],
-  betrayal: ["#e8604a", "#d24a2c"],
-  deadlock: ["#a89d92", "#6b6158"],
-  rumor: ["#c7a0c0", "#7a4f73"],
-  boycott: ["#d97742", "#b8562a"],
+  coins: ["#fbbf24", "#b45309"],
+  spend: ["#ff7a59", "#c2410c"],
+  hunger: ["#34d399", "#047857"],
+  trade_fair: ["#10b981", "#047857"],
+  betrayal: ["#f43f5e", "#be123c"],
+  deadlock: ["#a0958b", "#57534e"],
+  rumor: ["#c084fc", "#7e22ce"],
+  boycott: ["#ff7a2f", "#c2410c"],
 };
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -267,6 +267,8 @@ function renderStatic(map: TownMap, scene: Scene, ts: number, dpr: number, p: Pa
       const cx = px + ts * (0.3 + 0.38 * i);
       const h = ts * (0.32 + ((k >> (i * 3)) % 4) * 0.06);
       g.fillStyle = p.crystal[(k + i) % 2];
+      g.shadowColor = p.crystal[(k + i) % 2];
+      g.shadowBlur = ts * 0.35;
       g.beginPath();
       g.moveTo(cx, py + ts * 0.85 - h);
       g.lineTo(cx + ts * 0.1, py + ts * 0.85 - h * 0.35);
@@ -274,7 +276,9 @@ function renderStatic(map: TownMap, scene: Scene, ts: number, dpr: number, p: Pa
       g.lineTo(cx - ts * 0.1, py + ts * 0.85 - h * 0.35);
       g.closePath();
       g.fill();
-      g.fillStyle = "rgba(255,255,255,0.35)";
+      g.shadowBlur = 0;
+      g.shadowColor = "transparent";
+      g.fillStyle = "rgba(255,255,255,0.45)";
       g.beginPath();
       g.moveTo(cx, py + ts * 0.85 - h);
       g.lineTo(cx + ts * 0.04, py + ts * 0.85 - h * 0.4);
@@ -410,7 +414,7 @@ function spawn(list: Particle[], fx: Effect, x: number, y: number, now: number, 
       const sp = 0.06 + Math.random() * 0.05;
       list.push({
         x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, born: now, life: 650 + Math.random() * 250,
-        color: i % 2 ? color : "#e0b25c", kind: "spark", size: 7,
+        color: i % 2 ? color : "#fbbf24", kind: "spark", size: 7,
       });
     }
   }
@@ -435,10 +439,14 @@ interface Props {
   frozen?: boolean;
   /** X-Ray: the selected agent's live A* route, explored and frontier tiles. */
   xray?: XRayView | null;
+  /** Spectator mode: camera zooms and tracks this resident under a spotlight. */
+  followId?: string | null;
 }
 
+const FOLLOW_ZOOM = 1.75;
+
 export default function TownCanvas({
-  map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme, boycotted, frozen = false, xray = null,
+  map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme, boycotted, frozen = false, xray = null, followId = null,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -446,8 +454,10 @@ export default function TownCanvas({
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   // Latest props for the rAF loop without restarting it.
-  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray });
-  live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray };
+  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId });
+  live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId };
+  // Camera (world px centre + zoom); shared with hit-testing.
+  const cam = useRef({ x: 0, y: 0, z: 1 });
   const drawn = useRef(new Map<string, { x: number; y: number }>());
 
   useEffect(() => {
@@ -483,15 +493,35 @@ export default function TownCanvas({
     let xrayBorn = 0;
     let raf = 0;
     const ts = tile;
+    if (cam.current.x === 0) cam.current = { x: W / 2, y: H / 2, z: 1 };
 
     const frame = (now: number) => {
-      const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray } = live.current;
+      const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId } = live.current;
       const m = motion.current;
       const alpha = paused ? 1 : Math.min(1, (now - m.at) / Math.max(16, m.interval));
 
+      // ── Camera: ease toward the followed resident (or back to the whole town) ──
+      const followed = followId ? agents.find((a) => a.id === followId) : undefined;
+      let target = { x: W / 2, y: H / 2, z: 1 };
+      if (followed) {
+        const c = frozen ? { x: followed.x, y: followed.y } : (m.curr.get(followed.id) ?? followed);
+        const p0 = frozen ? c : (m.prev.get(followed.id) ?? c);
+        const fx = (p0.x + (c.x - p0.x) * alpha + 0.5) * ts;
+        const fy = (p0.y + (c.y - p0.y) * alpha + 0.5) * ts;
+        const hw = W / (2 * FOLLOW_ZOOM);
+        const hh = H / (2 * FOLLOW_ZOOM);
+        target = { x: Math.min(W - hw, Math.max(hw, fx)), y: Math.min(H - hh, Math.max(hh, fy)), z: FOLLOW_ZOOM };
+      }
+      const k = reduced ? 1 : 0.09;
+      const cv = cam.current;
+      cv.x += (target.x - cv.x) * k;
+      cv.y += (target.y - cv.y) * k;
+      cv.z += (target.z - cv.z) * k;
+      const sc = dpr * cv.z;
       g.setTransform(1, 0, 0, 1, 0, 0);
-      g.drawImage(base, 0, 0);
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.setTransform(sc, 0, 0, sc, dpr * (W / 2 - cv.x * cv.z), dpr * (H / 2 - cv.y * cv.z));
+      g.drawImage(base, 0, 0, W, H);
 
       // ── Animated scenery ──
       g.strokeStyle = pal.waterShine;
@@ -535,6 +565,8 @@ export default function TownCanvas({
         const cy = y * ts + ts * 0.42;
         const r = ts * 0.16 * s;
         g.fillStyle = pal.sparkle;
+        g.shadowColor = pal.crystal[(hash(x, y) >> 2) % 2];
+        g.shadowBlur = ts * 0.5;
         g.globalAlpha = s;
         g.beginPath();
         g.moveTo(cx, cy - r);
@@ -548,6 +580,8 @@ export default function TownCanvas({
         g.closePath();
         g.fill();
         g.globalAlpha = 1;
+        g.shadowBlur = 0;
+        g.shadowColor = "transparent";
       }
 
       if (scene.fountain) {
@@ -727,15 +761,21 @@ export default function TownCanvas({
         body.addColorStop(0.18, color);
         body.addColorStop(1, color);
         g.fillStyle = body;
+        g.shadowColor = theme === "dark" ? "rgba(0,0,0,0.75)" : "rgba(17,16,14,0.35)";
+        g.shadowBlur = r * 0.9;
+        g.shadowOffsetY = r * 0.18;
         g.beginPath();
         g.arc(cx, cy, r, 0, Math.PI * 2);
         g.fill();
+        g.shadowColor = "transparent";
+        g.shadowBlur = 0;
+        g.shadowOffsetY = 0;
         g.strokeStyle = pal.agentRing;
-        g.lineWidth = 2.5;
+        g.lineWidth = Math.max(2.5, r * 0.2);
         g.stroke();
         g.restore();
 
-        g.fillStyle = "#181512";
+        g.fillStyle = "#11100e";
         g.font = `800 ${r * 0.95}px ui-sans-serif, system-ui`;
         g.textAlign = "center";
         g.textBaseline = "middle";
@@ -748,12 +788,15 @@ export default function TownCanvas({
         g.beginPath();
         g.arc(bx, by, r * 0.48, 0, Math.PI * 2);
         g.fill();
+        g.strokeStyle = theme === "dark" ? "#070709" : "rgba(17,16,14,0.15)";
+        g.lineWidth = 1;
+        g.stroke();
         g.font = `${r * 0.62}px ui-sans-serif, "Segoe UI Emoji", "Apple Color Emoji"`;
         g.fillText(ROLE_GLYPH[a.role], bx, by + 1);
 
         // Boycott: dashed warning ring + pulsing badge above the shunned merchant.
         if (boycotted.includes(a.id)) {
-          const accent = theme === "dark" ? "#d97742" : "#b8562a";
+          const accent = theme === "dark" ? "#f43f5e" : "#e11d48";
           const pulse = 0.75 + 0.25 * Math.sin(now / 320);
           g.save();
           g.globalAlpha = 1;
@@ -774,7 +817,7 @@ export default function TownCanvas({
           roundRect(g, cx - bw / 2, byTop, bw, bh, bh / 2);
           g.fill();
           g.globalAlpha = 1;
-          g.fillStyle = theme === "dark" ? "#0b0a09" : "#ffffff";
+          g.fillStyle = "#ffffff";
           g.textAlign = "center";
           g.textBaseline = "middle";
           g.fillText(label, cx, byTop + bh / 2 + 0.5);
@@ -782,7 +825,7 @@ export default function TownCanvas({
         }
 
         if (asleep) {
-          g.fillStyle = theme === "dark" ? "rgba(233,216,180,0.95)" : "rgba(122,83,56,0.9)";
+          g.fillStyle = theme === "dark" ? "rgba(147,197,253,0.95)" : "rgba(37,99,235,0.9)";
           g.font = `700 ${r * 0.7}px ui-sans-serif`;
           const z = (now / 900) % 1;
           g.globalAlpha = 1 - z;
@@ -799,6 +842,28 @@ export default function TownCanvas({
           g.fillStyle = pal.labelInk;
           g.fillText(a.name, cx, footY + 13.5);
         }
+      }
+
+      // ── Spectator spotlight: dim the town around the followed resident ──
+      const fp = followed ? pos.get(followed.id) : undefined;
+      if (fp) {
+        const sx = (fp.x + 0.5) * ts;
+        const sy = (fp.y + 0.5) * ts - ts * 0.2;
+        const spot = g.createRadialGradient(sx, sy, ts * 1.1, sx, sy, ts * 4.5);
+        spot.addColorStop(0, "rgba(0,0,0,0)");
+        spot.addColorStop(1, theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(17,16,14,0.28)");
+        g.fillStyle = spot;
+        g.fillRect(0, 0, W, H);
+        g.strokeStyle = theme === "dark" ? "#ff7a2f" : "#ea580c";
+        for (let i = 0; i < 2; i++) {
+          const t = reduced ? 0.4 : ((now / 1600 + i / 2) % 1);
+          g.globalAlpha = 1 - t;
+          g.lineWidth = 2.5;
+          g.beginPath();
+          g.arc(sx, sy, ts * (0.6 + 0.9 * t), 0, Math.PI * 2);
+          g.stroke();
+        }
+        g.globalAlpha = 1;
       }
 
       // ── Particles (drain new effects, then animate) ──
@@ -830,7 +895,7 @@ export default function TownCanvas({
           const s = easeOutBack(Math.min(1, age / 260));
           g.font = `800 ${p.size * s}px ui-sans-serif, system-ui, "Segoe UI Emoji"`;
           g.lineWidth = 3.5;
-          g.strokeStyle = theme === "dark" ? "rgba(11,10,9,0.85)" : "rgba(255,255,255,0.95)";
+          g.strokeStyle = theme === "dark" ? "rgba(7,7,9,0.9)" : "rgba(255,255,255,0.95)";
           g.strokeText(p.text ?? "", p.x, p.y - rise);
           g.fillStyle = p.color;
           g.fillText(p.text ?? "", p.x, p.y - rise);
@@ -932,8 +997,12 @@ export default function TownCanvas({
 
   const hit = (e: React.MouseEvent<HTMLCanvasElement>): string | null => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const mx = (e.clientX - rect.left) / tile - 0.5;
-    const my = (e.clientY - rect.top) / tile - 0.5 + 0.2; // avatars stand slightly above their tile centre
+    const cv = cam.current;
+    // Screen → world through the camera (identity when not following).
+    const wx = (e.clientX - rect.left - rect.width / 2) / cv.z + (cv.x || rect.width / 2);
+    const wy = (e.clientY - rect.top - rect.height / 2) / cv.z + (cv.y || rect.height / 2);
+    const mx = wx / tile - 0.5;
+    const my = wy / tile - 0.5 + 0.2; // avatars stand slightly above their tile centre
     let best: string | null = null;
     let bestD = 0.65;
     for (const [id, p] of drawn.current) {

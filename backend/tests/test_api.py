@@ -75,3 +75,13 @@ def test_polish_endpoints():
         assert c.post("/api/v1/scenarios/nope").status_code == 422
         rumor = c.get("/api/v1/world").json()["rumors"][-1]
         assert rumor["subject_id"] == "a09" and rumor["negative"] is True
+
+
+def test_sandbox_endpoint():
+    with client() as c:
+        r = c.post("/api/v1/sandbox", json={"tax_rate": 0.2, "grant": {"agent_id": "a01", "amount": 25}})
+        assert r.status_code == 200 and r.json()["tax_rate"] == 0.2 and len(r.json()["applied"]) == 2
+        assert c.post("/api/v1/sandbox", json={}).status_code == 422
+        assert c.post("/api/v1/sandbox", json={"tax_rate": 0.9}).status_code == 422
+        assert c.post("/api/v1/sandbox", json={"grant": {"agent_id": "zzz", "amount": 5}}).status_code == 404
+        assert "headlines" in c.get("/api/v1/world").json()

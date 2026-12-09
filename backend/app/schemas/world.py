@@ -310,6 +310,20 @@ class Rumor(Strict):
     negative: bool = Field(default=False, description="Damaging rumor: each new holder trusts the subject less.")
 
 
+class Headline(Strict):
+    """A front-page story for "The EchoVerse Gazette" banner (deterministic templates, $0)."""
+
+    id: int
+    tick: int
+    day: int
+    hour: int
+    minute: int
+    kind: Literal["boycott", "inflation", "rumor"]
+    headline: str = Field(max_length=120)
+    dek: str = Field(max_length=240, description="The sub-headline.")
+    subject_id: str | None = None
+
+
 class Boycott(Strict):
     """An emergent trade boycott: villagers refuse to bargain with a merchant."""
 
@@ -455,6 +469,39 @@ class XRayView(Strict):
     utilities: dict[IntentionGoal, float] = Field(description="BDI option utilities right now.")
 
 
+# ── Sandbox tuning (God Mode) ─────────────────────────────────────────────────
+class SandboxGrant(Strict):
+    agent_id: str
+    amount: float = Field(ge=-500, le=500, description="> 0 stimulus from the treasury, < 0 fine into it.")
+
+    @model_validator(mode="after")
+    def _nonzero(self) -> SandboxGrant:
+        if self.amount == 0:
+            raise ValueError("`amount` must be non-zero")
+        return self
+
+
+class SandboxCommand(Strict):
+    tax_rate: float | None = Field(default=None, ge=0.0, le=0.5, description="Base wage tax (0–50%).")
+    bread_base_price: float | None = Field(default=None, ge=1.0, le=20.0)
+    grant: SandboxGrant | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> SandboxCommand:
+        if self.tax_rate is None and self.bread_base_price is None and self.grant is None:
+            raise ValueError("set at least one of tax_rate, bread_base_price, grant")
+        return self
+
+
+class SandboxAck(Strict):
+    applied: list[str]
+    tax_rate: float = Field(description="Effective tax now (a TAX_HIKE shock overrides the base).")
+    base_tax_rate: float
+    bread_base_price: float
+    treasury: float
+    wallet: float | None = Field(default=None, description="The granted/fined resident's wallet afterwards.")
+
+
 # ── Guided scenarios ──────────────────────────────────────────────────────────
 class ScenarioAck(Strict):
     name: Literal["bread_cartel", "drought_fork"]
@@ -483,7 +530,7 @@ class TimelineMarker(Strict):
     tick: int
     day: int
     hour: int
-    kind: Literal["shock", "betrayal", "boycott", "fork"]
+    kind: Literal["shock", "betrayal", "boycott", "fork", "sandbox"]
     label: str
 
 
@@ -562,6 +609,7 @@ class WorldSnapshot(Strict):
     rumors: list[Rumor]
     active_shocks: list[ActiveShock]
     boycotts: list[Boycott]
+    headlines: list[Headline]
     cognition: CognitionMeter
 
 
@@ -575,6 +623,7 @@ class WorldDelta(Strict):
     new_posts: list[SocialPost]
     new_conversations: list[Conversation]
     new_trades: list[TradeEvent]
+    new_headlines: list[Headline]
     effects: list[Effect]
     bubbles: list[SpeechBubble]
     rumors: list[Rumor]

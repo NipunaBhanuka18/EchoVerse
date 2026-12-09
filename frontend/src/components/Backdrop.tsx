@@ -6,8 +6,8 @@ import { useTheme } from "@/hooks/useTheme";
 /**
  * Editorial backdrop behind every panel.
  *
- * Dark  — topographic contour lines + organic shapes on obsidian.
- * Light — Bauhaus paper-cut geometry (clay, sand, sage, ochre) on alabaster.
+ * Dark  — amber/tangerine topographic contours + organic shapes on deep obsidian.
+ * Light — bold Bauhaus paper-cut geometry (orange, gold, emerald, cobalt, rose) on porcelain.
  *
  * Interaction without React re-renders: pointer position is written to CSS
  * variables (--mx/--my in [-1, 1]) from a rAF-throttled listener, and each
@@ -103,10 +103,10 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
           {/* Warm light pooling on obsidian */}
           <div className="parallax absolute inset-0" style={depth(-10)}>
             <div
-              className="drift-a absolute -left-[12%] -top-[18%] h-[60vh] w-[60vh] rounded-full bg-[#d97742] blur-[120px]"
+              className="drift-a absolute -left-[12%] -top-[18%] h-[60vh] w-[60vh] rounded-full bg-[#ff7a2f] blur-[120px]"
               style={{ opacity: 0.07 + t * 0.1, transition: "opacity 1.2s ease" }}
             />
-            <div className="drift-b absolute right-[-10%] bottom-[-20%] h-[70vh] w-[70vh] rounded-full bg-[#7a5338] opacity-[0.12] blur-[130px]" />
+            <div className="drift-b absolute right-[-10%] bottom-[-20%] h-[70vh] w-[70vh] rounded-full bg-[#fbbf24] opacity-[0.06] blur-[130px]" />
           </div>
 
           {/* Topographic contours */}
@@ -122,8 +122,8 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
                       key={c.key}
                       d={c.d}
                       fill="none"
-                      stroke={c.major ? "#d97742" : "#b89272"}
-                      strokeOpacity={c.major ? 0.2 + t * 0.15 : 0.085}
+                      stroke={c.major ? "#ff7a2f" : "#fbbf24"}
+                      strokeOpacity={c.major ? 0.26 + t * 0.2 : 0.07}
                       strokeWidth={c.major ? 1.1 : 0.8}
                     />
                   ))}
@@ -131,7 +131,7 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
               </g>
               {/* Survey marks at the summits */}
               {HILLS.map((h, i) => (
-                <g key={i} stroke="#f7f5f0" strokeOpacity="0.18" strokeWidth="1">
+                <g key={i} stroke="#faf8f5" strokeOpacity="0.22" strokeWidth="1">
                   <line x1={h.cx - 7} y1={h.cy} x2={h.cx + 7} y2={h.cy} />
                   <line x1={h.cx} y1={h.cy - 7} x2={h.cx} y2={h.cy + 7} />
                 </g>
@@ -143,12 +143,12 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
           <div className="parallax absolute inset-0" style={depth(28)}>
             <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
               <g className="spin-slow" style={{ transformOrigin: "1450px 180px" }}>
-                <circle cx="1450" cy="180" r="120" fill="none" stroke="#b89272" strokeOpacity="0.16" strokeDasharray="2 7" />
+                <circle cx="1450" cy="180" r="120" fill="none" stroke="#fbbf24" strokeOpacity="0.25" strokeDasharray="2 7" />
               </g>
-              <path d="M90 760 C 190 640, 330 700, 360 820 S 230 960, 90 760 Z" fill="#1f1a17" fillOpacity="0.85" />
-              <path d="M90 760 C 190 640, 330 700, 360 820" fill="none" stroke="#d97742" strokeOpacity="0.35" />
-              <circle cx="760" cy="70" r="5" fill="#d97742" fillOpacity={0.4 + t * 0.4} />
-              <circle cx="1530" cy="560" r="3" fill="#f7f5f0" fillOpacity="0.3" />
+              <path d="M90 760 C 190 640, 330 700, 360 820 S 230 960, 90 760 Z" fill="#14110f" fillOpacity="0.9" />
+              <path d="M90 760 C 190 640, 330 700, 360 820" fill="none" stroke="#ff7a2f" strokeOpacity="0.55" />
+              <circle cx="760" cy="70" r="5" fill="#ff7a2f" fillOpacity={0.5 + t * 0.4} />
+              <circle cx="1530" cy="560" r="3" fill="#10b981" fillOpacity="0.6" />
             </svg>
           </div>
         </>
@@ -159,7 +159,7 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
             <svg className="h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid slice">
               <g style={{ transform: `scale(${1 + t * 0.04})`, transformOrigin: "800px 450px", transition: "transform 2s ease" }}>
                 {contours.map((c) => (
-                  <path key={c.key} d={c.d} fill="none" stroke="#181512" strokeOpacity={c.major ? 0.07 : 0.035} strokeWidth="0.9" />
+                  <path key={c.key} d={c.d} fill="none" stroke="#11100e" strokeOpacity={c.major ? 0.07 : 0.035} strokeWidth="0.9" />
                 ))}
               </g>
             </svg>
@@ -171,27 +171,27 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
               className="h-full w-full"
               viewBox={`0 0 ${VB_W} ${VB_H}`}
               preserveAspectRatio="xMidYMid slice"
-              style={{ filter: "drop-shadow(0 8px 12px rgba(90,60,30,0.14))" }}
+              style={{ filter: "drop-shadow(0 8px 12px rgba(17,16,14,0.16))" }}
             >
-              {/* clay half-disc, bottom-left */}
-              <path d="M-40 900 A 300 300 0 0 1 560 900 Z" fill="#c9785d" fillOpacity="0.5" />
-              {/* sand sun, top-right */}
-              <circle cx="1530" cy="70" r="210" fill="#e3cfa8" fillOpacity="0.7" />
-              {/* sage quarter, bottom-right */}
-              <path d="M1600 900 L1600 600 A 300 300 0 0 0 1300 900 Z" fill="#a7b596" fillOpacity="0.6" />
-              {/* ochre dot + espresso ring */}
+              {/* burnt-orange half-disc, bottom-left */}
+              <path d="M-40 900 A 300 300 0 0 1 560 900 Z" fill="#ea580c" fillOpacity="0.85" />
+              {/* gold sun, top-right */}
+              <circle cx="1530" cy="70" r="210" fill="#fbbf24" fillOpacity="0.85" />
+              {/* emerald quarter, bottom-right */}
+              <path d="M1600 900 L1600 600 A 300 300 0 0 0 1300 900 Z" fill="#059669" fillOpacity="0.8" />
+              {/* cobalt dot + rose ring */}
               <g className="drift-b" style={{ transformOrigin: "120px 160px" }}>
-                <circle cx="120" cy="160" r="46" fill="#d9a441" fillOpacity="0.7" />
+                <circle cx="120" cy="160" r="46" fill="#2563eb" fillOpacity="0.85" />
               </g>
-              <circle cx="1430" cy="250" r="70" fill="none" stroke="#181512" strokeOpacity="0.5" strokeWidth="1.2" />
+              <circle cx="1430" cy="250" r="70" fill="none" stroke="#e11d48" strokeOpacity="0.9" strokeWidth="6" />
               {/* striped paper strip */}
               <g transform="rotate(-18 820 60)" fillOpacity="0.5">
                 {Array.from({ length: 7 }, (_, i) => (
-                  <rect key={i} x={760 + i * 18} y={20} width={8} height={90} fill="#c9785d" />
+                  <rect key={i} x={760 + i * 18} y={20} width={8} height={90} fill="#e11d48" />
                 ))}
               </g>
               {/* dot grid */}
-              <g fill="#181512" fillOpacity="0.16">
+              <g fill="#11100e" fillOpacity="0.3">
                 {Array.from({ length: 30 }, (_, i) => (
                   <circle key={i} cx={1180 + (i % 6) * 18} cy={720 + Math.floor(i / 6) * 18} r="1.6" />
                 ))}
@@ -209,7 +209,7 @@ export default function Backdrop({ tension = 0 }: { tension?: number }) {
                   transition: "transform 1.8s cubic-bezier(.34,1.56,.64,1)",
                 }}
               >
-                <rect x="270" y="530" width="60" height="60" fill="#b8562a" fillOpacity={0.18 + t * 0.35} />
+                <rect x="270" y="530" width="60" height="60" fill="#2563eb" fillOpacity={0.55 + t * 0.35} />
               </g>
             </svg>
           </div>

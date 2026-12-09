@@ -18,6 +18,8 @@ from app.schemas.world import (
     GodModeEvent,
     HistoryTimeline,
     ReplayAck,
+    SandboxAck,
+    SandboxCommand,
     ScenarioAck,
     ShockType,
     TelemetryReport,
@@ -186,5 +188,15 @@ async def scenario(name: Literal["bread_cartel", "drought_fork"],
                    engine: WorldEngine = Depends(get_engine)) -> ScenarioAck:
     """Guided showcase: deterministic setup on the live world (the UI choreographs the rest)."""
     ack = engine.run_scenario(name)
+    engine.broadcast_delta()
+    return ack
+
+
+@router.post("/api/v1/sandbox", response_model=SandboxAck)
+async def sandbox(cmd: SandboxCommand, engine: WorldEngine = Depends(get_engine)) -> SandboxAck:
+    """God Mode sandbox: base tax (0–50%), base bread price, stimulus/fine on one resident."""
+    if cmd.grant is not None and cmd.grant.agent_id not in engine.agents:
+        raise HTTPException(404, f"unknown agent {cmd.grant.agent_id!r}")
+    ack = engine.apply_sandbox(cmd)
     engine.broadcast_delta()
     return ack

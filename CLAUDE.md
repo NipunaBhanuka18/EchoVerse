@@ -97,16 +97,23 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   `PRICE_EASING` and clamped to `[0.25×, 25×]` base. Change constants only with a calibration run
   (a 6-day headless sim per shock) noted in the PR.
 - Money only moves through `Economy` methods (`buy`, `pay_wage_tick`, `take_merchant_commission`,
-  shocks). The treasury may run a deficit. That is intentional.
+  `grant` for sandbox stimulus/fines, shocks). The treasury may run a deficit. That is intentional.
+- The base tax (`WorldEngine.base_tax`, sandbox-tunable 0–50%) is what `_refresh_shocks` restores
+  when no TAX_HIKE is active. Never hard-code the default back in.
+- Gazette headlines (`Headline`) are deterministic templates fired by engine events (boycott start,
+  bread ≥ +80% with hysteresis, rumor reach = 5). They never call an LLM.
 
 ## 7. Frontend
 
 - The stream hook owns world state. Components are presentational.
 - The canvas renders in `requestAnimationFrame` from refs, so it does not re-render React per frame.
   The static map is pre-baked to an offscreen canvas.
-- Two themes driven by `data-theme` on `<html>` and CSS tokens in `globals.css`: **Obsidian & Espresso**
-  (dark) and **Warm Alabaster** (light). Tokens: `bg-surface`, `text-ink`, `ring-line`, `bg-accent`,
-  `text-on-accent`, `font-display`, … Use the tokens or `dark:` variants and never hard-code one theme's colors.
+- Two themes driven by `data-theme` on `<html>` and CSS tokens in `globals.css`: **Deep Obsidian**
+  (dark) and **Crisp Porcelain** (light). Tokens: `bg-surface`, `text-ink`, `ring-line`, `bg-accent`,
+  `text-accent-ink`, `text-on-accent`, `bg-good` / `bg-bad` / `bg-gold` / `bg-cobalt`, `font-display`, …
+  Use the tokens or `dark:` variants and never hard-code one theme's colors.
+  `bg-accent` is a *fill*. Orange *text* must use `text-accent-ink` (light `#EA580C` is only 3.6:1 on white).
+  Every text-on-fill pair must reach 4.5:1 (check, don't eyeball).
   The canvas has its own `PALETTES[theme]`, and the backdrop branches per theme.
 - Pointer-reactive visuals write CSS variables from a rAF-throttled listener (see `Backdrop.tsx`), never React state.
 - Endpoint polling goes through `usePolling` (only while the tab or popover is open). Time-travel state
@@ -114,7 +121,7 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - Particle effects go through `useWorldStream().effects` (a ref queue), never React state.
 - Animations use transform/opacity only and must be listed in the `prefers-reduced-motion` block.
 - Charts use one series per chart (no dual axes) and the per-theme `SERIES` in `EconomyChart.tsx`
-  (validated: dark on `#161311`, light on `#ffffff`, all checks PASS). The trust graph uses the
+  (validated: dark on `#14110f`, light on `#ffffff`, all checks PASS). The trust graph uses the
   diverging `TRUST_COLOR` in `lib/theme.ts` (CVD ΔE ≥ 10), and betrayal edges are also dashed.
   Each chart has a hover tooltip and a table view. Scrubber markers are shape-coded, not color-only.
 - X-Ray and scenarios are read-through: `/agents/{id}/xray` never mutates the engine
@@ -129,3 +136,5 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   restore/fork determinism, boycott verdict and lifecycle, network analytics, and the API contract.
 - `make_engine(clock)` cold-starts for speed. Pass `warmup=True` to test the production pre-roll.
 - `npm run build` must pass (it type-checks).
+- README numbers come from `experiments/run_benchmark.py`. Re-run it and update the table whenever
+  engine or economy behavior changes.
