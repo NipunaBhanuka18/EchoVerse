@@ -164,7 +164,34 @@ Legend: `[x]` done · `[ ]` open
       mean ± std for bread inflation, Gini, avg trust, betrayal rate and boycotts. Results embedded in the README,
       raw runs in `experiments/results.json`. Determinism guarded by `tests/test_benchmark.py`
 
-## Phase 4: Persistent Memory ⏳
+## Phase 4: Scientific Rigor, Replay Proof & Cognitive Ablation ✅
+
+**Bit-for-bit deterministic replay** (`tests/test_deterministic_replay.py`)
+- [x] Hour 24 checkpoint → Hour 48 → restore → replay: RNG streams, coordinates, wallets, beliefs, trust matrices,
+      intentions, runtime paths, market and logs are identical (SHA-256), plus a counterfactual-divergence test
+- [x] A stress test exposed **24/30 diverging replays** (restore reset cognition cooldowns, dropped pending mock
+      decisions, mid-tick capture, float knife-edge at 30 s = 200 × 0.15 s). Fixed: end-of-tick capture, checkpointed
+      cooldown ages (rebased on restore) and pending decisions, µs-quantized elapsed time → 30/30 identical
+
+**State invariants** (`tests/test_invariants.py`)
+- [x] Money conservation `Σ wallets + treasury − exports = const`. Found and fixed a commission leak
+      (−12.44 coins / 6 days when no merchant was on duty) and a sandbox rounding asymmetry
+- [x] Bounds (hunger, energy, trust, wallets ≥ 0, supply, price clamp), and the PD inequalities T > R > P > S, 2R > T + S
+
+**Experiments** (`backend/experiments/`)
+- [x] 30-seed paired benchmark: levels + Δ vs Baseline with 95% t-CIs. Temporal shock dynamics (peak, time-to-peak,
+      recovery), Gini exposure, mean belief error, intention completion
+- [x] Cognitive ablation (15 seeds × A pure utility / B BDI / C BDI+GT / D full hybrid): food deprivation,
+      trade success, community trust, intention completion, deliberation load
+- [x] `Ablation` switches and write-only `EngineStats` instrumentation (default = full model, trajectory-identical)
+
+**Explainability & docs**
+- [x] `GET /api/v1/agents/{id}/trace`: beliefs, belief error, desires, scored candidate plans (nudge-flagged),
+      intention, reconsideration reason and recent decisions. `GET /api/v1/metrics`: R_avoid, fallback rate,
+      nudge/completion rates and more
+- [x] `docs/TECHNICAL_REPORT.md`: invariants, payoff inequalities, gatekeeper metrics, protocol, assumptions, limitations
+
+## Phase 5: Persistent Memory ⏳
 
 - [ ] Append-only event log (SQLite via `aiosqlite`): ticks, decisions, shocks, posts
 - [ ] Persist the checkpoint timeline across restarts. Replay logged cognition outputs exactly

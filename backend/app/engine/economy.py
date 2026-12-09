@@ -95,6 +95,9 @@ class Economy:
     wage_mult: dict[AgentRole, float] = field(default_factory=lambda: dict.fromkeys(AgentRole, 1.0))
 
     money_factor: float = 1.0
+    # Ore exports are the economy's only *exogenous* money source; every other flow is a
+    # transfer between wallets and the treasury (see the conservation invariant).
+    export_revenue_total: float = 0.0
     _hour_gdp: float = 0.0
     _gdp_hours: deque[float] = field(default_factory=lambda: deque(maxlen=24))
     _sales_this_tick: float = 0.0
@@ -176,12 +179,15 @@ class Economy:
         what the resident holds and goes to the treasury. Returns the actual
         signed amount to add to the resident's wallet."""
         if amount < 0:
-            amount = -min(-amount, max(wallet, 0.0))
-        self.treasury -= amount
-        return round(amount, 4)
+            amount = -min(-amount, max(wallet, 0.0))  # exact cap: a fine can't overdraw
+        self.treasury -= amount  # the caller credits the wallet with this identical value
+        return amount
 
-    def take_merchant_commission(self) -> float:
-        pool = self._sales_this_tick * MERCHANT_COMMISSION
+    def take_merchant_commission(self, recipients: int = 1) -> float:
+        """Commission on this tick's sales, paid out of the treasury. With no eligible
+        merchant on duty the commission stays in the treasury (it used to be deducted
+        and paid to nobody, silently destroying money)."""
+        pool = self._sales_this_tick * MERCHANT_COMMISSION if recipients > 0 else 0.0
         self._sales_this_tick = 0.0
         self.treasury -= pool
         return pool
@@ -201,6 +207,7 @@ class Economy:
         self.supply[ORE] -= exported
         revenue = exported * self.prices[ORE]
         self.treasury += revenue
+        self.export_revenue_total += revenue
         self._hour_gdp += revenue
         self._gdp_hours.append(self._hour_gdp)
         self._hour_gdp = 0.0

@@ -37,6 +37,7 @@ from app.brain.situation import CognitionResult, Situation
 from app.engine import bdi, game_theory, network
 from app.engine.economy import BREAD, TICKS_PER_HOUR, Economy
 from app.engine.history import Checkpoint, Timeline
+from app.engine.metrics import DEPRIVATION_HUNGER, FULL, Ablation, EngineStats
 from app.engine.map_grid import HOMES, MapGrid, SearchTrace, Tile
 from app.engine.residents import RESIDENTS, ResidentSeed, Schedule
 from app.schemas.world import (
@@ -46,11 +47,13 @@ from app.schemas.world import (
     AgentRole,
     AgentState,
     BDIState,
+    BDITrace,
     Beliefs,
     Boycott,
     Clock,
     Conversation,
     DecisionAction,
+    DecisionRecord,
     Desires,
     Effect,
     GodModeEvent,
@@ -59,6 +62,7 @@ from app.schemas.world import (
     HistoryTimeline,
     MarketPoint,
     Move,
+    PlanCandidate,
     Personality,
     ResourceType,
     Rumor,
@@ -66,10 +70,12 @@ from app.schemas.world import (
     SandboxAck,
     SandboxCommand,
     ScenarioAck,
+    ScientificMetrics,
     ShockType,
     SocialPost,
     SpeechBubble,
     TimelineMarker,
+    TraceContext,
     TradeEvent,
     TradeOutcome,
     TrustNetwork,
@@ -160,6 +166,9 @@ class Runtime:
     leisure_spot: Tile | None = None
     earned: float = 0.0
     hoarder_seen: dict[str, int] = field(default_factory=dict)
+    last_reason: str | None = None
+    last_reason_tick: int | None = None
+    decisions: deque[DecisionRecord] = field(default_factory=lambda: deque(maxlen=8))
 
 
 class WorldEngine:
@@ -169,8 +178,10 @@ class WorldEngine:
         seed: int = 42,
         tick_interval_ms: int = 150,
         warmup_ticks: int = 24 * TICKS_PER_HOUR,
+        ablation: Ablation = FULL,
     ) -> None:
         self.gatekeeper = gatekeeper
+        self.ablation = ablation
         self.seed = seed
         self.warmup_ticks = warmup_ticks - warmup_ticks % TICKS_PER_HOUR
         self._warming = False
@@ -205,6 +216,7 @@ class WorldEngine:
         self.base_tax = DEFAULT_TAX  # sandbox-tunable; a TAX_HIKE shock temporarily overrides it
         self.headlines: deque[Headline] = deque(maxlen=MAX_HEADLINES)
         self._inflation_alert = False
+        self.stats = EngineStats()
         self.timeline = Timeline()
         self._seq = 0
         self._tax_override: float | None = None
@@ -352,18 +364,25 @@ class WorldEngine:
 
         self._refresh_shocks()
 
+        counting = not self._warming
+        actual_bread = self.economy.prices[BREAD]
         for agent in self.agents.values():
             self._update_needs(agent)
             self._think(agent, clock.hour, hour_changed)
             self._move(agent)
             self._act(agent)
             agent.mood = self._mood(agent)
+            if counting:
+                st = self.stats
+                st.agent_ticks += 1
+                st.deprived_agent_ticks += agent.hunger >= DEPRIVATION_HUNGER
+                st.belief_error_sum += abs(agent.bdi.beliefs.perceived_bread_price - actual_bread)
 
         # A boycotted merchant is cut out of the town's trade: no commission share.
         merchants = [a for a in self.agents.values()
                      if a.role is AgentRole.MERCHANT and a.activity is Activity.WORKING
                      and a.id not in self.boycotts]
-        pool = self.economy.take_merchant_commission()
+        pool = self.economy.take_merchant_commission(len(merchants))
         for m in merchants:
             m.wallet += pool / len(merchants)
             self.rt[m.id].earned += pool / len(merchants)
@@ -383,7 +402,6 @@ class WorldEngine:
             self._new_points.append(point)
             if not self._warming:
                 self._update_boycotts()
-                self.timeline.record(self._capture())
             for a in self.agents.values():
                 rt = self.rt[a.id]
                 if rt.earned >= 0.5:
@@ -391,6 +409,9 @@ class WorldEngine:
                 rt.earned = 0.0
 
         self.bubbles = {k: b for k, b in self.bubbles.items() if b.expires_tick > self.tick}
+        # Checkpoint the exact end-of-tick state (nothing below this line may mutate the world).
+        if self.tick % TICKS_PER_HOUR == 0 and not self._warming:
+            self.timeline.record(self._capture())
 
     # ── Needs ────────────────────────────────────────────────────────────────
     def _update_needs(self, a: AgentState) -> None:
@@ -484,8 +505,11 @@ class WorldEngine:
         here = (round(a.x), round(a.y))
 
         # 1. Perceive
-        bdi.perceive(mind.beliefs, actual_bread_price=self.economy.prices[BREAD],
-                     at_market=self.grid.zone_at(here) is ZoneName.MARKET)
+        if self.ablation.bdi:
+            bdi.perceive(mind.beliefs, actual_bread_price=self.economy.prices[BREAD],
+                         at_market=self.grid.zone_at(here) is ZoneName.MARKET)
+        else:  # ablation: no belief model, perfect information
+            mind.beliefs.perceived_bread_price = self.economy.prices[BREAD]
         for hid, seen in list(rt.hoarder_seen.items()):
             if self.tick - seen > HOARDER_MEMORY_TICKS:
                 del rt.hoarder_seen[hid]
@@ -501,11 +525,37 @@ class WorldEngine:
             rt.leisure_spot = None  # pick a fresh hangout spot tomorrow
         override_changed, rt.override_fresh = rt.override_fresh, False
 
-        if bdi.should_reconsider(mind.intention, mind.desires,
-                                 hour_changed=hour_changed, override_changed=override_changed):
+        reason = bdi.reconsider_reason(mind.intention, mind.desires,
+                                       hour_changed=hour_changed, override_changed=override_changed)
+        if reason is None and not self.ablation.bdi:
+            reason = "myopic"  # ablation: no commitment, re-deliberate every tick
+        if reason is not None:
             fresh = bdi.deliberate(a, mind.desires, self._context(a, hour))
             cur = mind.intention
-            if cur is None or cur.status != "active" or fresh.goal is not cur.goal:
+            switched = cur is None or cur.status != "active" or fresh.goal is not cur.goal
+            rt.last_reason, rt.last_reason_tick = reason, self.tick
+            if switched:
+                rt.decisions.append(DecisionRecord(tick=self.tick, reason=reason, goal=fresh.goal,
+                                                   utility=fresh.utility, source=fresh.source))
+            if not self._warming:
+                st = self.stats
+                st.deliberations += 1
+                st.reconsider_reasons[reason] += 1
+                if switched:
+                    st.intentions_adopted += 1
+                    st.intentions_nudged += fresh.source == "cognition"
+                    if cur is not None:
+                        # A plan ending in a durative step (work, sleep, mingle…) never flips to
+                        # "done": it is *achieved* once execution reaches that final step.
+                        reached_end = (cur.step >= len(cur.plan) - 1
+                                       and cur.plan[-1] in bdi.DURATIVE_STEPS)
+                        if cur.status == "done" or (cur.status == "active" and reached_end):
+                            st.intentions_completed += 1
+                        elif cur.status == "failed":
+                            st.intentions_failed += 1
+                        else:
+                            st.intentions_abandoned += 1
+            if switched:
                 mind.intention = fresh
                 rt.goal, rt.path = None, []
 
@@ -585,6 +635,8 @@ class WorldEngine:
         price = e.prices[BREAD]
         buyer.activity = Activity.SHOPPING
         rt.busy_until = self.tick + 8
+        if not self._warming:
+            self.stats.trade_attempts += 1
 
         if int(e.supply[BREAD]) < 1 or buyer.wallet < price:
             e.note_unfilled(BREAD, BUY_QTY)
@@ -599,6 +651,8 @@ class WorldEngine:
                    and m.id not in self.boycotts  # villagers refuse to bargain with them
                    and m.activity is not Activity.SLEEPING
                    and self.grid.zone_at((round(m.x), round(m.y))) is ZoneName.MARKET]
+        if not self.ablation.bargaining:
+            sellers = []  # ablation: plain stall purchases only
         # A cornered market: while the cartel's stall is open, rivals can't sell bread.
         if self.cartel and any(m.id == self.cartel for m in sellers):
             sellers = [m for m in sellers if m.id == self.cartel]
@@ -606,6 +660,8 @@ class WorldEngine:
             p = e.buy(BREAD, BUY_QTY, buyer.wallet)
             buyer.wallet -= p.cost
             buyer.inventory[BREAD] += p.bought
+            if not self._warming:
+                self.stats.trade_successes += p.bought > 0
             if p.bought:
                 self._effect("spend", buyer.id, f"−{p.cost:.1f}c")
             self._record_trade(buyer, None, None, None, TradeOutcome.STALL, p.bought, p.unit_price,
@@ -646,6 +702,8 @@ class WorldEngine:
         mult = deal.price_multiplier
         p = e.buy(BREAD, BUY_QTY, buyer.wallet / mult)
         paid = round(p.cost * mult, 4)
+        if not self._warming:
+            self.stats.trade_successes += p.bought > 0
         transfer = paid - p.cost  # >0: seller pockets the gouge; <0: seller covers the stiff
         buyer.wallet -= paid
         buyer.inventory[BREAD] += p.bought
@@ -675,8 +733,8 @@ class WorldEngine:
         if not self._warming:
             self._mark("betrayal", f"{defector.name.split()[0]} cheated {victim.name.split()[0]} ({surplus:.2f}c)")
         # Dramatic moment → the only market event allowed to reach cognition.
-        if not self._warming and self.gatekeeper.try_betrayal(victim.id, defector.id):
-            self.gatekeeper.submit(self._situation(victim, defector, kind="betrayal", grievance=grievance))
+        if self._cognition_on and self.gatekeeper.try_betrayal(victim.id, defector.id):
+            self._submit(self._situation(victim, defector, kind="betrayal", grievance=grievance))
 
     def _record_trade(self, buyer: AgentState, seller: AgentState | None, b_move: Move | None,
                       s_move: Move | None, outcome: TradeOutcome, qty: int, unit_price: float,
@@ -695,8 +753,17 @@ class WorldEngine:
         self._new_trades.append(ev)
 
     # ══ Cognition triggers ════════════════════════════════════════════════════
+    @property
+    def _cognition_on(self) -> bool:
+        return not self._warming and self.ablation.cognition
+
+    def _submit(self, situation: Situation, *, smart: bool = False) -> None:
+        """The engine's only route to cognition (counted for R_avoid)."""
+        self.stats.cognition_requests += 1
+        self.gatekeeper.submit(situation, smart=smart)
+
     def _detect_encounters(self) -> None:
-        if self._warming:
+        if not self._cognition_on:
             return
         awake = [a for a in self.agents.values()
                  if a.activity is not Activity.SLEEPING and self.tick >= self.rt[a.id].talk_until]
@@ -723,7 +790,7 @@ class WorldEngine:
         for ag in (speaker, listener):
             self.rt[ag.id].talk_until = self.tick + TALK_TICKS
             ag.activity = Activity.TALKING
-        self.gatekeeper.submit(self._situation(speaker, listener, kind="encounter"))
+        self._submit(self._situation(speaker, listener, kind="encounter"))
 
     def _situation(
         self,
@@ -911,10 +978,10 @@ class WorldEngine:
         self._post("god", "The Heavens", None, shock.label, "system", "engine")
         self._mark("shock", shock.label)
         self._refresh_shocks()
-        for a in reactors:
-            self.gatekeeper.submit(
-                self._situation(a, None, kind="shock", shock=ev.type, shock_message=ev.message), smart=True
-            )
+        if self.ablation.cognition:
+            for a in reactors:
+                self._submit(self._situation(a, None, kind="shock", shock=ev.type, shock_message=ev.message),
+                             smart=True)
         return shock
 
     def _shock_reactors(self, ev: GodModeEvent) -> list[AgentState]:
@@ -991,8 +1058,8 @@ class WorldEngine:
         # Exactly one cognition request per boycott: the Herald's news bulletin.
         reporter = next((a for a in sorted(self.agents.values(), key=lambda a: a.id)
                          if a.role is AgentRole.JOURNALIST), None)
-        if reporter is not None:
-            self.gatekeeper.submit(self._situation(
+        if reporter is not None and self.ablation.cognition:
+            self._submit(self._situation(
                 reporter, merchant, kind="boycott",
                 grievance=f"{verdict.voters} villagers distrust {merchant.name} "
                           f"(average trust {verdict.avg_trust:+.2f}) after repeated market betrayals.",
@@ -1035,7 +1102,7 @@ class WorldEngine:
             if a is None:
                 raise KeyError(cmd.grant.agent_id)
             moved = e.grant(cmd.grant.amount, a.wallet)
-            a.wallet = round(a.wallet + moved, 4)
+            a.wallet += moved  # exactly mirrors the treasury side (no re-rounding)
             wallet = round(a.wallet, 2)
             first = a.name.split()[0]
             if moved >= 0:
@@ -1096,6 +1163,8 @@ class WorldEngine:
             "seq": self._seq,
             "tax_override": self._tax_override,
             "adjacent": frozenset(self._adjacent),
+            "cognition": self.gatekeeper.export_state(),
+            "stats": copy.deepcopy(self.stats),
         }
         return Checkpoint(tick=self.tick, frame=frame, state=state)
 
@@ -1130,7 +1199,10 @@ class WorldEngine:
         self._tax_override = st["tax_override"]
         self._adjacent = set(st["adjacent"])
         self._drain_pending()
-        self.gatekeeper.reset_cooldowns()  # wall-clock cooldowns from another timeline are meaningless
+        # Rebase the checkpoint's cooldown ages onto "now" and restore pending decisions,
+        # so the replay is bit-for-bit identical to the original timeline (mock brain).
+        self.gatekeeper.import_state(st["cognition"])
+        self.stats = copy.deepcopy(st["stats"])
         dropped = self.timeline.truncate_after(cp.tick)
         c = self.clock
         self._mark("fork", f"Forked from Day {c.day} {c.hour:02d}:00")
@@ -1172,6 +1244,61 @@ class WorldEngine:
             intention=a.bdi.intention.model_copy() if a.bdi.intention else None,
             utilities={g: round(u, 3) for g, u in
                        bdi.option_utilities(a, a.bdi.desires, self._context(a, self.clock.hour)).items()},
+        )
+
+    # ══ Explainability: BDI decision trace ════════════════════════════════════
+    def trace(self, agent_id: str) -> BDITrace | None:
+        """Why this resident is doing what they're doing (read-only)."""
+        a = self.agents.get(agent_id)
+        if a is None:
+            return None
+        rt = self.rt[agent_id]
+        mind = a.bdi
+        ctx = self._context(a, self.clock.hour)
+        nudged = bdi.option_utilities(a, mind.desires, ctx)
+        plain = bdi.option_utilities(a, mind.desires, bdi.Context(**{**{
+            f: getattr(ctx, f) for f in ctx.__slots__}, "override": None}))
+        chosen = mind.intention.goal if mind.intention else None
+        actual = self.economy.prices[BREAD]
+        err = mind.beliefs.perceived_bread_price - actual
+        candidates = [
+            PlanCandidate(goal=g, utility=round(u, 3), nudged=u > plain[g] + 1e-9,
+                          plan=["eat"] if g is bdi.G.EAT and ctx.has_bread else list(bdi.PLANS[g]),
+                          selected=g is chosen)
+            for g, u in sorted(nudged.items(), key=lambda kv: (-kv[1], list(bdi.G).index(kv[0])))
+        ]
+        return BDITrace(
+            agent_id=a.id, name=a.name, tick=self.tick,
+            beliefs=mind.beliefs.model_copy(deep=True),
+            actual_bread_price=round(actual, 4), belief_error=round(err, 4),
+            belief_error_pct=round(100 * err / actual, 2) if actual else 0.0,
+            desires=mind.desires.model_copy(),
+            context=TraceContext(sleep_window=ctx.sleep_window, on_shift=ctx.on_shift, leisure=ctx.leisure,
+                                 has_bread=ctx.has_bread, can_shop=ctx.can_shop, override=ctx.override),
+            candidates=candidates,
+            intention=mind.intention.model_copy(deep=True) if mind.intention else None,
+            reconsider_now=bdi.reconsider_reason(mind.intention, mind.desires, hour_changed=False,
+                                                 override_changed=rt.override_fresh),
+            last_reconsideration=rt.last_reason, last_reconsideration_tick=rt.last_reason_tick,
+            recent_decisions=list(rt.decisions),
+        )
+
+    def metrics(self) -> ScientificMetrics:
+        st, m = self.stats, self.gatekeeper.meter()
+        wanted_live = m.llm_calls_count + m.gated_by_budget + m.gated_by_inflight
+        r = lambda v: None if v is None else round(v, 6)  # noqa: E731
+        return ScientificMetrics(
+            tick=self.tick, agent_ticks=st.agent_ticks, cognition_requests=st.cognition_requests,
+            r_avoid=r(st.r_avoid), live_calls=m.llm_calls_count,
+            fallback_rate=(round((m.gated_by_budget + m.gated_by_inflight + m.llm_errors) / wanted_live, 6)
+                           if m.effective_mode == "gemini" and wanted_live else None),
+            intention_nudge_rate=r(st.intention_nudge_rate),
+            intention_completion_rate=r(st.intention_completion_rate),
+            mean_belief_error=r(st.mean_belief_error),
+            food_deprivation_rate=r(st.food_deprivation_rate),
+            trade_success_rate=r(st.trade_success_rate),
+            deliberations=st.deliberations,
+            reconsider_reasons=dict(sorted(st.reconsider_reasons.items())),
         )
 
     # ══ Guided scenarios ══════════════════════════════════════════════════════

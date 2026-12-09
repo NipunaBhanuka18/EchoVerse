@@ -65,9 +65,16 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - All randomness in the engine goes through `WorldEngine.rng` (seeded by `SIM_SEED`).
   Never use the module-level `random` or Python's salted `hash()` for decisions. Use `zlib.crc32`.
 - The mock brain is a pure function: the same `Situation` gives the same `AgentDecision`.
-- Time travel (`engine/history.py`) checkpoints **both** RNG streams with the world, so a fork replays
-  exactly. A restore resets the gatekeeper's wall-clock cooldowns, which belong to the old timeline.
-  Store immutable log entries by reference. Deep-copy anything the tick mutates.
+- **Replay is bit-for-bit** (`tests/test_deterministic_replay.py`): restoring a checkpoint and running
+  forward reproduces the original timeline exactly under the mock brain. To keep it that way:
+  - checkpoints are taken at the **exact end of a tick** (nothing after `timeline.record` may mutate the world);
+  - they hold **both** RNG streams plus the gatekeeper's world-facing state (`export_state`: cooldown
+    *ages* and resolved-but-undrained decisions). Restore rebases the ages onto the current clock;
+  - cooldown comparisons go through `gatekeeper._elapsed` (µs-quantized), because cooldowns are exact
+    multiples of the tick (30 s = 200 × 0.15 s) and raw float subtraction flips at the boundary;
+  - store immutable log entries by reference, and deep-copy anything the tick mutates.
+- Live Gemini runs are **not** reproducible (sampling, network latency decides the drain tick,
+  wall-clock cooldowns). Never claim otherwise.
 - Wall-clock is used only for cognition cooldowns and call latency, through an injectable `clock`. Tests inject a
   fake clock, so two engines with the same seed produce identical worlds (see
   `test_same_seed_same_world`). Live runs are not bit-reproducible.
@@ -87,6 +94,11 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - Boycott rules (`boycott_verdict`, threshold −0.18, quorum 3, 24 h) and `RUMOR_TRUST_PENALTY` (−0.12 per
   new believer of a negative rumor) live in `game_theory.py`. A boycotted merchant is skipped in bargaining
   and gets no commission share. Change these only with a 6-day calibration run per shock.
+- **Instrumentation is write-only.** `EngineStats` counters are never read by the tick (so measuring
+  can't change a trajectory) and are checkpointed. `Ablation` switches default to the full model
+  (`FULL`), and the default must stay trajectory-identical (`test_default_ablation_is_the_full_model`).
+  An intention counts as completed if it reached "done", or was superseded only after reaching its
+  final durative step (work, sleep, …). Otherwise it was abandoned.
 - Scenario-only levers stay inert by default: the cartel defect floor applies only at greed ≥ `CARTEL_GREED`
   (no resident starts there), and `WorldEngine.cartel` is `None` unless the Bread Cartel scenario sets it.
   Both are checkpointed with the world.
@@ -98,6 +110,9 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   (a 6-day headless sim per shock) noted in the PR.
 - Money only moves through `Economy` methods (`buy`, `pay_wage_tick`, `take_merchant_commission`,
   `grant` for sandbox stimulus/fines, shocks). The treasury may run a deficit. That is intentional.
+- **Conservation invariant:** `Σ wallets + treasury − economy.export_revenue_total` is constant (ore
+  exports are the only exogenous money). Every transfer debits and credits the *identical* float; never
+  round one side. Commission is only taken when a merchant can receive it. See `tests/test_invariants.py`.
 - The base tax (`WorldEngine.base_tax`, sandbox-tunable 0–50%) is what `_refresh_shocks` restores
   when no TAX_HIKE is active. Never hard-code the default back in.
 - Gazette headlines (`Headline`) are deterministic templates fired by engine events (boycott start,
@@ -132,9 +147,11 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - Every engine or economy change ships with a pytest. Required suites: A* (determinism,
   optimality, obstacles), economy math, BDI deliberation, game-theory payoffs and strategy,
   mock-brain structured output, gatekeeper gating/metering/telemetry (use a fake Gemini, never the real API),
-  Gemini wire-schema and thinking-config serialization, engine determinism and warm-up, time-travel
-  restore/fork determinism, boycott verdict and lifecycle, network analytics, and the API contract.
+  Gemini wire-schema and thinking-config serialization, engine determinism and warm-up, **bit-for-bit
+  replay** and counterfactual divergence, **state invariants** (conservation, bounds, PD inequalities),
+  boycott verdict and lifecycle, network analytics, BDI trace/metrics/ablations, and the API contract.
 - `make_engine(clock)` cold-starts for speed. Pass `warmup=True` to test the production pre-roll.
 - `npm run build` must pass (it type-checks).
-- README numbers come from `experiments/run_benchmark.py`. Re-run it and update the table whenever
-  engine or economy behavior changes.
+- README / technical-report numbers come from `experiments/run_benchmark.py` (30 paired seeds) and
+  `experiments/run_ablation.py` (15 seeds × 4 configs). Re-run both, commit `results.json` and
+  `ablation_results.json`, and update the tables whenever engine or economy behavior changes.

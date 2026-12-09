@@ -2,6 +2,12 @@
 
 *A deterministic, neuro-symbolic multi-agent social and economic simulation with event-triggered LLM cognition.*
 
+> **Precisely:** the simulation core (movement, needs, BDI minds, bargaining, prices) is deterministic.
+> With the mock brain, a run is **bit-for-bit reproducible** from its seed, including replays from any
+> checkpoint (proved by test). With live Gemini, cognition is **stochastic** (sampling, network latency,
+> wall-clock cooldowns), so live runs are demonstrations. Every number in this README comes from mock mode.
+> Details: [`docs/TECHNICAL_REPORT.md`](docs/TECHNICAL_REPORT.md).
+
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15-000000?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
@@ -38,7 +44,7 @@ Mode shock, or the town paper announcing a boycott. Every call is gated, budgete
 | **When the LLM runs** | 16 agents × 6.7 ticks/s ≈ **107 calls/s** | Only on **encounters** (30 s per-pair cooldown), **betrayals**, or **God Mode shocks** |
 | **Cost for one hour of play** | Hundreds of dollars | Cents (fast model) and capped by a hard call budget, or **$0** in mock mode |
 | **Latency in the loop** | Seconds per tick | **0 ms**: cognition is async and never blocks the 150 ms tick |
-| **Reproducibility** | None | Seeded RNG streams; the mock brain is a pure function of its input |
+| **Reproducibility** | None | Mock brain: bit-for-bit replay from any checkpoint (`test_deterministic_replay.py`). Live Gemini: stochastic |
 | **Output safety** | Free-form text parsed with hope | Strict `AgentDecision` schema (`extra="forbid"`), re-validated |
 
 ## Neuro-symbolic minds
@@ -242,8 +248,9 @@ Telemetry**:
 ### Tests & build
 
 ```bash
-cd backend  && uv run pytest        # 196 tests: A*, economy, BDI, game theory, boycotts, rumors, time travel, network, X-Ray, scenarios, Gazette, sandbox, benchmark, brains, gatekeeper, engine, API
-cd backend  && uv run python -m experiments.run_benchmark   # 20 deterministic 6-day runs (~80 s)
+cd backend  && uv run pytest        # 236 tests incl. the bit-for-bit replay proof and state invariants
+cd backend  && uv run python -m experiments.run_benchmark   # 120 runs: 30 paired seeds × 4 scenarios (~1.5 min, 16 cores)
+cd backend  && uv run python -m experiments.run_ablation    # 60 runs: 15 seeds × 4 ablation configs
 cd frontend && npm run build        # type-checks and builds the dashboard
 ```
 
@@ -264,6 +271,8 @@ cd frontend && npm run build        # type-checks and builds the dashboard
 | `GET` | `/api/v1/network` | `TrustNetwork`: nodes, directed trust edges, rumor paths, polarization, density. `?tick=` for a past checkpoint |
 | `GET` | `/api/v1/telemetry` | `TelemetryReport`: the meter, the last 40 live LLM calls, and the cost comparison vs. a naive every-tick loop |
 | `POST` | `/api/v1/sandbox` | `{"tax_rate"?: 0–0.5, "bread_base_price"?: 1–20, "grant"?: {"agent_id", "amount": ±500}}`: live policy levers |
+| `GET` | `/api/v1/agents/{id}/trace` | `BDITrace`: beliefs and belief error, desires, every candidate plan with its utility (nudges flagged), the committed intention, why/when it last reconsidered, recent intention switches |
+| `GET` | `/api/v1/metrics` | `ScientificMetrics`: R_avoid, fallback rate (live), intention-nudge and completion rates, mean belief error, food deprivation, trade success |
 | `GET` | `/api/v1/agents/{id}/xray` | `XRayView`: live A\* route, explored and frontier tiles, path cost, intention, BDI option utilities |
 | `POST` | `/api/v1/scenarios/{name}` | `bread_cartel` \| `drought_fork`: deterministic setup for a guided showcase. Returns the steps and the fork checkpoint |
 
@@ -310,37 +319,110 @@ and a quiet town stays peaceful (the trade split is unchanged: 76% fair).
 
 ## Empirical Simulation Results
 
-A reproducible multi-seed benchmark
-([`backend/experiments/run_benchmark.py`](backend/experiments/run_benchmark.py)):
-5 seeds × 4 scenarios × 6 game days, deterministic, mock brain, $0. The same
-seed and the same code give identical numbers (two separate runs matched to
-the last digit), and `tests/test_benchmark.py` guards that.
+All numbers come from two reproducible experiment scripts in
+[`backend/experiments/`](backend/experiments/). They are deterministic
+(`BRAIN_MODE=mock`, $0), and the raw per-run data is committed
+(`results.json`, `ablation_results.json`). Metric definitions, protocol and
+caveats are in the [technical report](docs/TECHNICAL_REPORT.md) §5.
 
-| Scenario | Bread Inflation (%) | Wealth Gini | Avg Trust | Betrayal Rate (%) | Emergent Boycotts |
-|---|---:|---:|---:|---:|---:|
-| Baseline | 9.0 ± 6.8 | 0.188 ± 0.029 | 0.141 ± 0.018 | 16.8 ± 5.9 | 0.0 ± 0.0 |
-| Drought | 87.5 ± 5.7 | 0.372 ± 0.039 | 0.116 ± 0.030 | 21.7 ± 9.5 | 0.2 ± 0.4 |
-| Stimulus | 13.2 ± 5.3 | 0.116 ± 0.007 | 0.138 ± 0.008 | 17.8 ± 2.8 | 0.0 ± 0.0 |
-| Gold Rush | 13.7 ± 3.7 | 0.324 ± 0.010 | 0.119 ± 0.014 | 21.4 ± 3.5 | 0.0 ± 0.0 |
+**Baseline assumptions.**
+- **Population:** 16 residents (4 farmers, 4 miners, 3 merchants, 3 guards,
+  2 journalists).
+- **Market:** base bread 4c, ore 6c; base tax 5%; treasury 500c.
+- **Run:** one silent warm-up day, then 6 game days (8,640 ticks). A shock,
+  if any, hits at t = 0.
+- **Cognition:** gated mock cognition (deterministic templates). No
+  live LLM is involved in any number below.
 
-*Mean ± sample std over 5 seeds [42, 101, 202, 303, 404], 6 game days each, `BRAIN_MODE=mock`, production warm-up. Reproduce with `cd backend && uv run python -m experiments.run_benchmark`.*
+### 30-seed paired shock benchmark
 
-**Metric definitions.** *Bread inflation* is the mean hourly bread price over
-the run relative to the base price. *Gini* is wallet inequality at the end of
-the run. *Avg trust* is the mean of every directed opinion (−1…+1).
-*Betrayal rate* is the share of bargaining rounds where one side defected on
-a cooperator (plain stall purchases excluded). *Emergent boycotts* counts
-boycotts formed per run.
+Each of 30 seeds runs under all four scenarios, so shock effects are **paired
+differences** against the same seed's Baseline, with 95% Student-t CIs.
+
+**Levels** (mean ± SD across seeds)
+
+| Scenario | Bread Inflation (%) | Peak Bread (c) | Time-to-Peak (h) | Recovery (h) | Gini Exposure | Avg Trust | Betrayal Rate (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Baseline | 7.2 ± 4.5 | 11.62 ± 2.54 | 41.0 ± 12.0 | 6.1 ± 0.8 | 0.196 ± 0.016 | 0.137 ± 0.018 | 16.5 ± 4.9 |
+| Drought | 81.2 ± 13.0 | 73.21 ± 15.87 | 50.4 ± 6.1 | 17.9 ± 14.4 | 0.327 ± 0.026 | 0.119 ± 0.020 | 20.3 ± 5.0 |
+| Stimulus | 13.3 ± 4.8 | 11.17 ± 2.45 | 44.4 ± 18.9 | 6.5 ± 0.6 | 0.124 ± 0.008 | 0.140 ± 0.015 | 16.3 ± 5.2 |
+| Gold Rush | 12.7 ± 3.2 | 11.70 ± 2.13 | 44.2 ± 11.3 | 6.4 ± 0.8 | 0.290 ± 0.010 | 0.138 ± 0.019 | 16.7 ± 5.6 |
+
+| Scenario | Boycotts | Belief Error (c) | Intention Completion (%) |
+|---|---:|---:|---:|
+| Baseline | 0.00 ± 0.00 | 0.358 ± 0.064 | 88.0 ± 2.1 |
+| Drought | 0.00 ± 0.00 | 1.229 ± 0.186 | 85.1 ± 2.0 |
+| Stimulus | 0.00 ± 0.00 | 0.334 ± 0.051 | 88.1 ± 1.1 |
+| Gold Rush | 0.00 ± 0.00 | 0.342 ± 0.047 | 87.8 ± 1.8 |
+
+**Paired effects** Δ = shock − Baseline (same seed): mean [95% CI], * = CI excludes 0
+
+| Shock | Δ Bread Inflation (%) | Δ Peak Bread (c) | Δ Recovery (h) | Δ Gini Exposure | Δ Avg Trust | Δ Betrayal Rate (%) | Δ Belief Error (c) | Δ Intention Completion (%) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Drought | +74.0 [+69.5, +78.5] * | +61.59 [+55.51, +67.68] * | +11.8 [+6.4, +17.1] * | +0.131 [+0.122, +0.139] * | -0.018 [-0.026, -0.011] * | +3.8 [+1.8, +5.9] * | +0.871 [+0.802, +0.940] * | -2.9 [-3.8, -2.1] * |
+| Stimulus | +6.1 [+3.8, +8.4] * | -0.45 [-1.41, +0.52] | +0.3 [+0.1, +0.6] * | -0.073 [-0.078, -0.068] * | +0.002 [-0.004, +0.009] | -0.1 [-2.5, +2.2] | -0.024 [-0.047, -0.002] * | +0.1 [-0.7, +0.9] |
+| Gold Rush | +5.5 [+3.9, +7.2] * | +0.08 [-0.63, +0.79] | +0.3 [-0.1, +0.7] | +0.093 [+0.087, +0.099] * | +0.001 [-0.006, +0.008] | +0.2 [-1.9, +2.3] | -0.016 [-0.034, +0.002] | -0.2 [-1.1, +0.7] |
+
+*30 paired seeds, 6 game days each after a 1-day warm-up, `BRAIN_MODE=mock`. Reproduce: `cd backend && uv run python -m experiments.run_benchmark`.*
 
 **Reading it.**
-- **Drought** nearly doubles the average bread price (+87.5%) and wealth
-  inequality (Gini 0.19 → 0.37). Producers' wages are price-indexed while
-  everyone else pays more.
-- **Stimulus** leaves prices close to baseline (demand scales with
-  √money supply) but makes the town markedly more equal (Gini 0.12).
-- **Gold Rush** concentrates wealth in the miners (Gini 0.32).
-- **Boycotts** remain rare, stress-driven events: 1 in 5 drought runs, none
-  otherwise.
+- **Drought** is the only large shock:
+  - +74 percentage points of mean bread inflation, and a ~18× base
+    intraday peak versus ~2.9× in the baseline;
+  - ~12 h longer to recover;
+  - +0.13 Gini exposure, slightly lower trust, +3.8 pp betrayals;
+  - beliefs lag reality (belief error ×3.4);
+  - intention completion drops ~3 pp.
+- **Stimulus** mildly raises prices (+6 pp) and is the only shock that
+  *reduces* inequality (−0.07 Gini exposure).
+- **Gold Rush** raises inequality (+0.09), since wealth flows to miners.
+- **Boycotts:** none formed naturally in these 120 runs. Buyers route around
+  distrusted merchants, so community trust rarely falls far enough. The
+  *Bread Cartel* scenario models market cornering to make the mechanism
+  observable.
+
+### Cognitive ablation (15 paired seeds)
+
+What each layer of the neuro-symbolic stack contributes. Each row adds one layer:
+
+- **A** Pure utility: no BDI (perfect price information, re-deliberates every
+  tick), no bargaining, no cognition.
+- **B** BDI only.
+- **C** BDI + repeated-PD bargaining.
+- **D** Full hybrid: C + gated mock cognition.
+
+Effects are paired against D, the shipped model.
+
+| Configuration | Food Deprivation (%) | Trade Success (%) | Community Trust | Trust Opinions | Intention Completion (%) | Deliberations / agent-h | Belief Error (c) | Cognition Requests |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| A: Pure utility | 0.23 ± 0.12 | 100.0 ± 0.0 | 0.000 ± 0.000 | 0 ± 0 | 68.8 ± 1.2 | 59.49 ± 0.01 | 0.000 ± 0.000 | 0 ± 0 |
+| B: BDI only | 0.72 ± 0.12 | 100.0 ± 0.0 | 0.000 ± 0.000 | 0 ± 0 | 94.0 ± 0.5 | 1.10 ± 0.02 | 0.201 ± 0.020 | 0 ± 0 |
+| C: BDI + Game Theory | 0.82 ± 0.13 | 96.9 ± 1.6 | 0.129 ± 0.043 | 50 ± 4 | 92.8 ± 0.8 | 1.13 ± 0.03 | 0.206 ± 0.022 | 0 ± 0 |
+| D: Full hybrid (mock cognition) | 1.87 ± 0.34 | 96.2 ± 4.1 | 0.138 ± 0.017 | 217 ± 5 | 87.8 ± 2.1 | 1.31 ± 0.04 | 0.358 ± 0.071 | 373 ± 11 |
+
+**Paired Δ vs. D (full hybrid)**: mean [95% CI], * = CI excludes 0
+
+| Configuration | Δ Food Deprivation (%) | Δ Trade Success (%) | Δ Community Trust | Δ Intention Completion (%) |
+|---|---:|---:|---:|---:|
+| A: Pure utility | -1.64 [-1.83, -1.45] * | +3.8 [+1.5, +6.1] * | -0.138 [-0.147, -0.129] * | -19.0 [-20.4, -17.6] * |
+| B: BDI only | -1.15 [-1.35, -0.95] * | +3.8 [+1.5, +6.1] * | -0.138 [-0.147, -0.129] * | +6.2 [+5.2, +7.3] * |
+| C: BDI + Game Theory | -1.05 [-1.24, -0.87] * | +0.7 [-1.4, +2.8] | -0.009 [-0.029, +0.012] | +5.0 [+3.8, +6.2] * |
+
+*15 paired seeds, 6 game days after a 1-day warm-up, no shock, `BRAIN_MODE=mock`. Reproduce: `cd backend && uv run python -m experiments.run_ablation`.*
+
+**Reading it.**
+- **BDI commitment (A → B)** cuts deliberation **54×** (59.5 → 1.1 per
+  agent-hour) and raises intention completion from 69% to 94%. Agents stop
+  dithering between options.
+- **Bargaining (B → C)** is what creates a trust network (0 → 50 opinions,
+  mean +0.13), at the cost of ~3% failed trades from deadlocks.
+- **Gated cognition (C → D)** quadruples the social graph (217 opinions)
+  using only 373 requests per 138,240 agent-ticks: **R_avoid = 99.73%**.
+  6.9% of adopted intentions were nudged by cognition.
+- **The trade-off is honest:** each layer slightly *raises* food deprivation
+  (0.2% → 1.9% of agent-ticks). Commitment delays meals until a plan allows
+  them, deadlocks fail purchases, and conversations pause agents. The hybrid
+  models richer social behavior; it is not a welfare optimizer.
 
 ## Roadmap
 
@@ -351,7 +433,8 @@ boycotts formed per run.
 | **2** | Neuro-Symbolic Minds, God Mode Shocks & Inflation Analytics: BDI architecture, repeated-PD bargaining, betrayal cognition, shock library, warm-up, trade analytics, dual-theme studio UI | ✅ Done |
 | **3** | Time Travel, Coalitions & Editorial UI: hourly checkpoints with scrub & fork, emergent trade boycotts, trust-network analytics, neural telemetry, Gemini 3.5 migration, Obsidian/Alabaster themes | ✅ Done |
 | **3.5** | Spectator & Science: The EchoVerse Gazette, Follow mode, Sandbox Tuning, vivid high-contrast palettes, reproducible multi-seed benchmark | ✅ Done |
-| **4** | Persistent Memory: SQLite event log, save/load worlds, memory summarisation | ⏳ Planned |
+| **4** | Scientific Rigor: bit-for-bit replay proof, state invariants (money conservation), 30-seed paired benchmark, cognitive ablation, BDI trace API, [technical report](docs/TECHNICAL_REPORT.md) | ✅ Done |
+| **5** | Persistent Memory: SQLite event log, save/load worlds, memory summarisation | ⏳ Planned |
 
 The full checklist is in [`docs/ROADMAP.md`](docs/ROADMAP.md). Engineering
 rules are in [`CLAUDE.md`](CLAUDE.md).

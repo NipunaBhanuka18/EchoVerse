@@ -14,6 +14,7 @@ from app.engine.simulation import WorldEngine
 from app.schemas.world import (
     ActiveShock,
     AgentState,
+    BDITrace,
     ControlCommand,
     GodModeEvent,
     HistoryTimeline,
@@ -21,6 +22,7 @@ from app.schemas.world import (
     SandboxAck,
     SandboxCommand,
     ScenarioAck,
+    ScientificMetrics,
     ShockType,
     TelemetryReport,
     TownMap,
@@ -200,3 +202,19 @@ async def sandbox(cmd: SandboxCommand, engine: WorldEngine = Depends(get_engine)
     ack = engine.apply_sandbox(cmd)
     engine.broadcast_delta()
     return ack
+
+
+@router.get("/api/v1/agents/{agent_id}/trace", response_model=BDITrace)
+async def bdi_trace(agent_id: str, engine: WorldEngine = Depends(get_engine)) -> BDITrace:
+    """Explainable BDI trace: beliefs + belief error, desires, scored candidate plans,
+    the committed intention, and why/when the agent last reconsidered."""
+    t = engine.trace(agent_id)
+    if t is None:
+        raise HTTPException(404, f"unknown agent {agent_id!r}")
+    return t
+
+
+@router.get("/api/v1/metrics", response_model=ScientificMetrics)
+async def scientific_metrics(engine: WorldEngine = Depends(get_engine)) -> ScientificMetrics:
+    """R_avoid, fallback rate, intention-nudge/completion rates, belief error, deprivation, trade success."""
+    return engine.metrics()

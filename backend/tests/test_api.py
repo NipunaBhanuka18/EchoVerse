@@ -85,3 +85,14 @@ def test_sandbox_endpoint():
         assert c.post("/api/v1/sandbox", json={"tax_rate": 0.9}).status_code == 422
         assert c.post("/api/v1/sandbox", json={"grant": {"agent_id": "zzz", "amount": 5}}).status_code == 404
         assert "headlines" in c.get("/api/v1/world").json()
+
+
+def test_trace_and_metrics_endpoints():
+    with client() as c:
+        t = c.get("/api/v1/agents/a01/trace").json()
+        assert t["agent_id"] == "a01" and {"beliefs", "belief_error", "desires", "candidates",
+                                           "intention", "reconsider_now", "recent_decisions"} <= t.keys()
+        assert c.get("/api/v1/agents/zzz/trace").status_code == 404
+        m = c.get("/api/v1/metrics").json()
+        assert {"r_avoid", "fallback_rate", "intention_nudge_rate", "intention_completion_rate"} <= m.keys()
+        assert c.get("/api/v1/world").json()["cognition"]["gated_by_inflight"] == 0

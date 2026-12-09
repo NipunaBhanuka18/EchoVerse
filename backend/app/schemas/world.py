@@ -403,6 +403,7 @@ class CognitionMeter(Strict):
     inflight: int = 0
     gated_by_cooldown: int = 0
     gated_by_budget: int = 0
+    gated_by_inflight: int = 0
     thinking: list[str] = Field(default_factory=list, description="Agents awaiting a live LLM reply.")
     last_error: str | None = Field(default=None, description="Most recent LLM failure (redacted, truncated).")
 
@@ -500,6 +501,72 @@ class SandboxAck(Strict):
     bread_base_price: float
     treasury: float
     wallet: float | None = Field(default=None, description="The granted/fined resident's wallet afterwards.")
+
+
+# ── Explainability & scientific metrics ──────────────────────────────────────
+class DecisionRecord(Strict):
+    """One intention switch: when, why, and what won."""
+
+    tick: int
+    reason: str
+    goal: IntentionGoal
+    utility: float
+    source: Literal["deliberation", "cognition"]
+
+
+class PlanCandidate(Strict):
+    goal: IntentionGoal
+    utility: float
+    nudged: bool = Field(description="Utility includes the cognition OVERRIDE_BONUS.")
+    plan: list[str]
+    selected: bool
+
+
+class TraceContext(Strict):
+    sleep_window: bool
+    on_shift: bool
+    leisure: bool
+    has_bread: bool
+    can_shop: bool
+    override: DecisionAction | None
+
+
+class BDITrace(Strict):
+    """Explainable decision trace for one resident (GET /agents/{id}/trace)."""
+
+    agent_id: str
+    name: str
+    tick: int
+    beliefs: Beliefs
+    actual_bread_price: float
+    belief_error: float = Field(description="perceived − actual bread price (coins).")
+    belief_error_pct: float
+    desires: Desires
+    context: TraceContext
+    candidates: list[PlanCandidate] = Field(description="Every option scored right now, best first.")
+    intention: Intention | None
+    reconsider_now: str | None = Field(description="Reason the agent would re-deliberate now (None = committed).")
+    last_reconsideration: str | None
+    last_reconsideration_tick: int | None
+    recent_decisions: list[DecisionRecord]
+
+
+class ScientificMetrics(Strict):
+    """Run-level instrumentation (GET /api/v1/metrics); definitions in docs/TECHNICAL_REPORT.md."""
+
+    tick: int
+    agent_ticks: int
+    cognition_requests: int
+    r_avoid: float | None
+    live_calls: int
+    fallback_rate: float | None = Field(description="Live mode only: share of wanted LLM calls served by mock.")
+    intention_nudge_rate: float | None
+    intention_completion_rate: float | None
+    mean_belief_error: float | None
+    food_deprivation_rate: float | None
+    trade_success_rate: float | None
+    deliberations: int
+    reconsider_reasons: dict[str, int]
 
 
 # ── Guided scenarios ──────────────────────────────────────────────────────────

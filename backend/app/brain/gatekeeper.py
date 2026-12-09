@@ -38,6 +38,14 @@ REFERENCE_OUTPUT_TOKENS = 70
 _SECRETS = re.compile(r"AIza[0-9A-Za-z_\-]{20,}|(key=)[^&\s'\"]+")
 
 
+def _elapsed(now: float, last: float) -> float:
+    """Seconds since `last`, quantized to 1 µs. Cooldowns are often exact multiples
+    of the tick (30 s = 200 × 0.15 s), so raw float subtraction sits on a knife-edge:
+    the same elapsed time computed from different absolute clock offsets (e.g. after
+    a time-travel restore) could round either way. Quantizing makes it exact."""
+    return round(now - last, 6)
+
+
 def _redact(msg: str) -> str:
     return _SECRETS.sub(lambda m: (m.group(1) or "") + "<redacted>", msg)[:240]
 
@@ -78,6 +86,7 @@ class CognitiveGatekeeper:
         self.cost_usd = 0.0
         self.gated_cooldown = 0
         self.gated_budget = 0
+        self.gated_inflight = 0
         self._call_log: deque[LLMCallRecord] = deque(maxlen=MAX_CALL_RECORDS)
         self._call_seq = 0
 
@@ -95,13 +104,13 @@ class CognitiveGatekeeper:
         now = self._clock()
         pair = self._pair(a, b)
         last = self._pair_last.get(pair)
-        if last is not None and now - last < self.settings.encounter_cooldown_s:
+        if last is not None and _elapsed(now, last) < self.settings.encounter_cooldown_s:
             if newly_met:
                 self.gated_cooldown += 1
             return False
         for agent in (a, b):
             t = self._agent_last.get(agent)
-            if t is not None and now - t < AGENT_COOLDOWN_S:
+            if t is not None and _elapsed(now, t) < AGENT_COOLDOWN_S:
                 return False
         self._pair_last[pair] = now
         self._agent_last[a] = self._agent_last[b] = now
@@ -113,12 +122,31 @@ class CognitiveGatekeeper:
         now = self._clock()
         key = ("!" + victim, defector)
         last = self._pair_last.get(key)
-        if last is not None and now - last < self.settings.encounter_cooldown_s:
+        if last is not None and _elapsed(now, last) < self.settings.encounter_cooldown_s:
             self.gated_cooldown += 1
             return False
         self._pair_last[key] = now
         self._agent_last[victim] = now
         return True
+
+    def export_state(self) -> dict[str, object]:
+        """Cognition state that belongs to the *world* (for time-travel checkpoints):
+        cooldowns as ages relative to now, plus decisions resolved but not yet drained.
+        The meter is deliberately excluded: real money spent stays spent."""
+        now = self._clock()
+        return {
+            "pair_age": {k: _elapsed(now, v) for k, v in self._pair_last.items()},
+            "agent_age": {k: _elapsed(now, v) for k, v in self._agent_last.items()},
+            "results": tuple(self._results),
+        }
+
+    def import_state(self, state: dict[str, object]) -> None:
+        """Rebase checkpointed cooldown ages onto the current clock, so a replay sees
+        exactly the cooldown situation the original timeline saw."""
+        now = self._clock()
+        self._pair_last = {k: now - age for k, age in state["pair_age"].items()}  # type: ignore[union-attr]
+        self._agent_last = {k: now - age for k, age in state["agent_age"].items()}  # type: ignore[union-attr]
+        self._results = list(state["results"])  # type: ignore[arg-type]
 
     def reset_cooldowns(self) -> None:
         self._pair_last.clear()
@@ -135,6 +163,7 @@ class CognitiveGatekeeper:
             self._resolve_mock(situation)
             return
         if len(self._tasks) >= self.settings.llm_max_inflight:
+            self.gated_inflight += 1
             self._resolve_mock(situation)
             return
         task = asyncio.get_running_loop().create_task(self._resolve_llm(situation, smart))
@@ -215,6 +244,7 @@ class CognitiveGatekeeper:
             inflight=len(self._tasks),
             gated_by_cooldown=self.gated_cooldown,
             gated_by_budget=self.gated_budget,
+            gated_by_inflight=self.gated_inflight,
             thinking=sorted(set(self._thinking.values())),
             last_error=self.last_error,
         )

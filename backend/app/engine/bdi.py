@@ -125,12 +125,29 @@ def appraise(a: AgentState, *, bread_base_price: float) -> Desires:
 
 
 # ── 3. Reconsider ─────────────────────────────────────────────────────────────
+def reconsider_reason(
+    i: Intention | None, d: Desires, *, hour_changed: bool, override_changed: bool
+) -> str | None:
+    """Why the agent should re-deliberate now, or None to stay committed."""
+    if i is None:
+        return "no_intention"
+    if i.status == "done":
+        return "intention_done"
+    if i.status == "failed":
+        return "intention_failed"
+    if override_changed:
+        return "cognition_nudge"
+    if hour_changed:
+        return "hour_boundary"
+    if d.survival >= URGENT_SURVIVAL and i.goal not in (G.EAT, G.REST, G.SLEEP):
+        return "urgent_survival"
+    return None
+
+
 def should_reconsider(
     i: Intention | None, d: Desires, *, hour_changed: bool, override_changed: bool
 ) -> bool:
-    if i is None or i.status != "active" or override_changed or hour_changed:
-        return True
-    return d.survival >= URGENT_SURVIVAL and i.goal not in (G.EAT, G.REST, G.SLEEP)
+    return reconsider_reason(i, d, hour_changed=hour_changed, override_changed=override_changed) is not None
 
 
 # ── 4. Deliberate ─────────────────────────────────────────────────────────────

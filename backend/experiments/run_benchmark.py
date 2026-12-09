@@ -1,40 +1,29 @@
-"""Reproducible multi-seed benchmark for EchoVerse (deterministic, mock brain, $0).
+"""30-seed paired benchmark for EchoVerse (deterministic, mock brain, $0).
 
-    cd backend && uv run python -m experiments.run_benchmark            # markdown table to stdout
-    uv run python -m experiments.run_benchmark --json results.json      # also dump raw per-run data
+    cd backend && uv run python -m experiments.run_benchmark                 # writes experiments/results.json
+    uv run python -m experiments.run_benchmark --seeds 1 2 3 --days 2       # quick look
 
-Every run is a fresh `WorldEngine` with the production one-day warm-up, a
-fake monotonic clock (so cognition cooldowns are reproducible) and
-`BRAIN_MODE=mock`. A shock, if any, is applied at Day 1 06:00 and the world
-then runs for `DAYS` game days. Same seed + same code ⇒ identical numbers.
-
-Metrics (one value per run; the table reports mean ± sample std across seeds):
-
-* **Bread inflation (%)**: mean hourly bread price over the run, relative to
-  the base price: `100 · (mean(price) / base − 1)`.
-* **Wealth Gini**: Gini of all wallets at the end of the run.
-* **Avg trust**: mean of every directed trust opinion at the end (−1 … +1).
-* **Betrayal rate (%)**: share of bargaining rounds (excluding plain stall
-  purchases) where one side defected on a cooperator.
-* **Emergent boycotts**: trade boycotts formed during the run.
+Design: every seed is run under every scenario (Baseline, Drought, Stimulus,
+Gold Rush), so shock effects are estimated as *paired* differences
+Δ_s = metric(shock, s) − metric(Baseline, s), which removes seed-to-seed
+variance. Each Δ is reported as mean with a 95% Student-t confidence interval
+(* = interval excludes 0). Metric definitions: docs/TECHNICAL_REPORT.md §5.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import statistics
+import os
 import sys
 import time
-from dataclasses import asdict, dataclass
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
 
-from app.brain.gatekeeper import CognitiveGatekeeper
-from app.config import Settings
-from app.engine.economy import BREAD, TICKS_PER_HOUR, gini
-from app.engine.simulation import WorldEngine
-from app.schemas.world import GodModeEvent, ShockType, TradeOutcome
+from app.schemas.world import ShockType
+from experiments.common import describe, run_world
 
-SEEDS = (42, 101, 202, 303, 404)
+SEEDS = tuple(range(1, 31))
 DAYS = 6
 SCENARIOS: dict[str, ShockType | None] = {
     "Baseline": None,
@@ -42,115 +31,120 @@ SCENARIOS: dict[str, ShockType | None] = {
     "Stimulus": ShockType.STIMULUS,
     "Gold Rush": ShockType.GOLD_RUSH,
 }
-METRICS = (
+# (key, label, decimals) in table order.
+LEVELS = (
     ("bread_inflation_pct", "Bread Inflation (%)", 1),
-    ("gini", "Wealth Gini", 3),
+    ("peak_bread_price", "Peak Bread (c)", 2),
+    ("time_to_peak_h", "Time-to-Peak (h)", 1),
+    ("recovery_h", "Recovery (h)", 1),
+    ("gini_exposure", "Gini Exposure", 3),
     ("avg_trust", "Avg Trust", 3),
     ("betrayal_rate_pct", "Betrayal Rate (%)", 1),
-    ("boycotts", "Emergent Boycotts", 1),
+    ("boycotts", "Boycotts", 2),
+    ("mean_belief_error", "Belief Error (c)", 3),
+    ("intention_completion_pct", "Intention Completion (%)", 1),
 )
-BETRAYALS = (TradeOutcome.SELLER_DEFECTED, TradeOutcome.BUYER_DEFECTED)
+OUT = Path(__file__).with_name("results.json")
 
 
-@dataclass(frozen=True)
-class RunResult:
-    scenario: str
-    seed: int
-    bread_inflation_pct: float
-    gini: float
-    avg_trust: float
-    betrayal_rate_pct: float
-    boycotts: int
-    bargaining_rounds: int
+def run_one(scenario: str, seed: int, days: int = DAYS, warmup_ticks: int = 1440) -> dict[str, object]:
+    return {"scenario": scenario, "seed": seed,
+            **run_world(seed, shock=SCENARIOS[scenario], days=days, warmup_ticks=warmup_ticks)}
 
 
-def run_one(scenario: str, seed: int, days: int = DAYS, warmup_ticks: int = 24 * TICKS_PER_HOUR) -> RunResult:
-    t = [0.0]
-    settings = Settings(brain_mode="mock", _env_file=None)  # type: ignore[call-arg]
-    engine = WorldEngine(CognitiveGatekeeper(settings, clock=lambda: t[0]), seed=seed, warmup_ticks=warmup_ticks)
-    shock = SCENARIOS[scenario]
-    if shock is not None:
-        engine.apply_god_mode(GodModeEvent(type=shock))
-
-    prices: list[float] = []
-    games = betrayals = 0
-    boycotts: set[tuple[str, int]] = set()
-    for _ in range(days * 24 * TICKS_PER_HOUR):
-        t[0] += 0.15
-        engine.step()
-        for tr in engine._new_trades:
-            if tr.outcome is not TradeOutcome.STALL:
-                games += 1
-                betrayals += tr.outcome in BETRAYALS
-        boycotts.update((b.merchant_id, b.started_tick) for b in engine.boycotts.values())
-        engine._drain_pending()
-        if engine.tick % TICKS_PER_HOUR == 0:
-            prices.append(engine.economy.prices[BREAD])
-
-    base = engine.economy.base_prices[BREAD]
-    opinions = [v for a in engine.agents.values() for v in a.bdi.beliefs.trust_scores.values()]
-    return RunResult(
-        scenario=scenario,
-        seed=seed,
-        bread_inflation_pct=round(100 * (statistics.fmean(prices) / base - 1), 3),
-        gini=round(gini([a.wallet for a in engine.agents.values()]), 4),
-        avg_trust=round(statistics.fmean(opinions), 4) if opinions else 0.0,
-        betrayal_rate_pct=round(100 * betrayals / games, 3) if games else 0.0,
-        boycotts=len(boycotts),
-        bargaining_rounds=games,
-    )
+def _job(args: tuple[str, int, int]) -> dict[str, object]:
+    return run_one(*args)
 
 
-def summarize(results: list[RunResult]) -> dict[str, dict[str, tuple[float, float]]]:
-    out: dict[str, dict[str, tuple[float, float]]] = {}
-    for scenario in SCENARIOS:
-        rows = [r for r in results if r.scenario == scenario]
-        if not rows:
+def summarize(runs: list[dict[str, object]]) -> dict[str, object]:
+    by = {(r["scenario"], r["seed"]): r for r in runs}
+    seeds = sorted({r["seed"] for r in runs})
+    levels: dict[str, dict[str, object]] = {}
+    paired: dict[str, dict[str, object]] = {}
+    for sc in SCENARIOS:
+        rows = [by[(sc, s)] for s in seeds if (sc, s) in by]
+        levels[sc] = {}
+        for key, _, _ in LEVELS:
+            vals = [r[key] for r in rows if r[key] is not None]
+            st = describe(vals)
+            levels[sc][key] = {"n": st.n, "mean": st.mean, "sd": st.sd}
+        levels[sc]["recovery_censored"] = sum(r["recovery_h"] is None for r in rows)
+        if sc == "Baseline":
             continue
-        out[scenario] = {}
-        for key, _, _ in METRICS:
-            vals = [float(getattr(r, key)) for r in rows]
-            out[scenario][key] = (statistics.fmean(vals), statistics.stdev(vals) if len(vals) > 1 else 0.0)
-    return out
+        paired[sc] = {}
+        for key, _, _ in LEVELS:
+            deltas = [by[(sc, s)][key] - by[("Baseline", s)][key] for s in seeds
+                      if (sc, s) in by and ("Baseline", s) in by
+                      and by[(sc, s)][key] is not None and by[("Baseline", s)][key] is not None]
+            st = describe(deltas)
+            paired[sc][key] = {"n": st.n, "mean": st.mean, "sd": st.sd, "ci95": [st.ci_lo, st.ci_hi]}
+    return {"levels": levels, "paired_vs_baseline": paired}
 
 
-def to_markdown(summary: dict[str, dict[str, tuple[float, float]]], seeds: tuple[int, ...], days: int) -> str:
-    head = "| Scenario | " + " | ".join(label for _, label, _ in METRICS) + " |"
-    sep = "|---|" + "---:|" * len(METRICS)
-    lines = [head, sep]
-    for scenario, stats in summary.items():
-        cells = [f"{stats[k][0]:.{d}f} ± {stats[k][1]:.{d}f}" for k, _, d in METRICS]
-        lines.append(f"| {scenario} | " + " | ".join(cells) + " |")
-    lines.append("")
-    lines.append(f"*Mean ± sample std over {len(seeds)} seeds {list(seeds)}, {days} game days each, "
-                 "`BRAIN_MODE=mock`, production warm-up. Reproduce with "
-                 "`cd backend && uv run python -m experiments.run_benchmark`.*")
-    return "\n".join(lines)
+def to_markdown(summary: dict[str, object], n_seeds: int, days: int) -> str:
+    lv, pd = summary["levels"], summary["paired_vs_baseline"]
+    cols = LEVELS[:7]
+    out = ["**Levels** (mean ± SD across seeds)", "",
+           "| Scenario | " + " | ".join(lbl for _, lbl, _ in cols) + " |",
+           "|---|" + "---:|" * len(cols)]
+    for sc, m in lv.items():
+        cells = []
+        for k, _, d in cols:
+            cell = f"{m[k]['mean']:.{d}f} ± {m[k]['sd']:.{d}f}"
+            if k == "recovery_h" and m["recovery_censored"]:
+                cell += f" ({m['recovery_censored']} censored)"
+            cells.append(cell)
+        out.append(f"| {sc} | " + " | ".join(cells) + " |")
+    cog = LEVELS[7:]
+    out += ["", "| Scenario | " + " | ".join(lbl for _, lbl, _ in cog) + " |", "|---|" + "---:|" * len(cog)]
+    for sc, m in lv.items():
+        out.append(f"| {sc} | " + " | ".join(f"{m[k]['mean']:.{d}f} ± {m[k]['sd']:.{d}f}" for k, _, d in cog) + " |")
+    keys = ("bread_inflation_pct", "peak_bread_price", "recovery_h", "gini_exposure", "avg_trust",
+            "betrayal_rate_pct", "mean_belief_error", "intention_completion_pct")
+    labels = {k: lbl for k, lbl, _ in LEVELS}
+    dec = {k: d for k, _, d in LEVELS}
+    out += ["", "**Paired effects** Δ = shock − Baseline (same seed): mean [95% CI], * = CI excludes 0", "",
+            "| Shock | " + " | ".join(f"Δ {labels[k]}" for k in keys) + " |", "|---|" + "---:|" * len(keys)]
+    for sc, m in pd.items():
+        cells = []
+        for k in keys:
+            lo, hi = m[k]["ci95"]
+            sig = "" if lo <= 0 <= hi else " *"
+            d = dec[k]
+            cells.append(f"{m[k]['mean']:+.{d}f} [{lo:+.{d}f}, {hi:+.{d}f}]{sig}")
+        out.append(f"| {sc} | " + " | ".join(cells) + " |")
+    out += ["", f"*{n_seeds} paired seeds, {days} game days each after a 1-day warm-up, `BRAIN_MODE=mock`. "
+            "Reproduce: `cd backend && uv run python -m experiments.run_benchmark`.*"]
+    return "\n".join(out)
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--days", type=int, default=DAYS)
     ap.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
-    ap.add_argument("--json", help="also write raw per-run results to this path")
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--markdown", type=Path, help="also write the tables to this file")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")  # "±" on Windows consoles
+        sys.stdout.reconfigure(encoding="utf-8")
 
+    jobs = [(sc, s, args.days) for sc in SCENARIOS for s in args.seeds]
     started = time.perf_counter()
-    results = []
-    for scenario in SCENARIOS:
-        for seed in args.seeds:
-            r = run_one(scenario, seed, args.days)
-            results.append(r)
-            print(f"  {scenario:<10} seed {seed:>3}: infl {r.bread_inflation_pct:+7.2f}%  gini {r.gini:.3f}  "
-                  f"trust {r.avg_trust:+.3f}  betrayal {r.betrayal_rate_pct:5.1f}%  boycotts {r.boycotts}",
-                  flush=True)
-    print(f"\n{len(results)} runs in {time.perf_counter() - started:.0f}s\n")
-    print(to_markdown(summarize(results), tuple(args.seeds), args.days))
-    if args.json:
-        with open(args.json, "w", encoding="utf-8") as f:
-            json.dump([asdict(r) for r in results], f, indent=2)
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        runs = list(pool.map(_job, jobs))  # results come back in job order → deterministic file
+    elapsed = time.perf_counter() - started
+    summary = summarize(runs)
+    md = to_markdown(summary, len(args.seeds), args.days)
+    print(md)
+    print(f"\n{len(runs)} runs in {elapsed:.0f}s on {args.workers} workers")
+    args.out.write_text(json.dumps({
+        "config": {"seeds": args.seeds, "days": args.days, "warmup_days": 1, "brain_mode": "mock",
+                   "scenarios": list(SCENARIOS), "recovery_band": 1.10},
+        "summary": summary, "runs": runs,
+    }, indent=2), encoding="utf-8")
+    if args.markdown:
+        args.markdown.write_text(md, encoding="utf-8")
 
 
 if __name__ == "__main__":
