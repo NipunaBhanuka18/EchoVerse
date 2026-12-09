@@ -14,6 +14,8 @@
 [![Pydantic v2](https://img.shields.io/badge/Pydantic-v2-E92063?logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
+![EchoVerse-Sim Interactive Studio UI](docs/Screenshot%202026-12-09%20160504.png)
+
 Sixteen residents of a 24×16 tile town walk to work, earn wages, get hungry,
 haggle for bread, cheat each other, hold grudges, gossip, and complain on a
 live town feed. You play god: you can trigger a drought, start a gold rush,
