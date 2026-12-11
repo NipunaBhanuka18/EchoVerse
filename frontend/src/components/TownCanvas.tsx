@@ -1020,6 +1020,7 @@ export default function TownCanvas({
       {!map && <div className="text-sm text-ink-3">Loading town map…</div>}
       <canvas
         ref={canvasRef}
+        data-town-canvas
         className={`rounded-2xl ring-1 ring-line shadow-[var(--shadow)] ${hoverId ? "cursor-pointer" : "cursor-default"}`}
         onClick={(e) => onSelect(hit(e))}
         onMouseMove={(e) => setHoverId(hit(e))}

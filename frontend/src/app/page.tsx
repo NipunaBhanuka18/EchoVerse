@@ -7,18 +7,21 @@ import GodModeDock from "@/components/GodModeDock";
 import HudBar from "@/components/HudBar";
 import RightPanel, { type Tab } from "@/components/RightPanel";
 import ScenarioToast from "@/components/ScenarioToast";
+import StoryToasts from "@/components/StoryToasts";
 import TimelineScrubber from "@/components/TimelineScrubber";
 import TownCanvas from "@/components/TownCanvas";
+import WelcomeModal, { RESIDENT_KEY, WELCOME_KEY } from "@/components/WelcomeModal";
 import XRayOverlay from "@/components/XRayOverlay";
 import { useGazette } from "@/hooks/useGazette";
 import { usePolling } from "@/hooks/usePolling";
 import { useScenario } from "@/hooks/useScenario";
+import { useStory } from "@/hooks/useStory";
 import { useTheme } from "@/hooks/useTheme";
 import { useTimeTravel } from "@/hooks/useTimeTravel";
 import { useWorldStream } from "@/hooks/useWorldStream";
-import { api } from "@/lib/api";
+import { api, errorDetail } from "@/lib/api";
 import { fmtClock } from "@/lib/theme";
-import type { TownMap } from "@/lib/types";
+import type { NudgeAction, TownMap } from "@/lib/types";
 
 export default function Home() {
   const { world: live, status, motion, effects } = useWorldStream();
@@ -65,6 +68,65 @@ export default function Home() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+  // The visitor's own resident (this tab session): their story streams in as toasts.
+  const [residentId, setResidentId] = useState<string | null>(null);
+  useEffect(() => {
+    try {
+      setResidentId(sessionStorage.getItem(RESIDENT_KEY));
+    } catch {
+      /* storage blocked */
+    }
+  }, []);
+  const story = useStory(live, residentId);
+
+  // First visit this session: the "Enter EchoVerse" overlay (checked after mount: sessionStorage is client-only).
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem(WELCOME_KEY)) setWelcome(true);
+    } catch {
+      setWelcome(true); // storage blocked: still greet the visitor
+    }
+  }, []);
+  const closeWelcome = useCallback(() => {
+    try {
+      sessionStorage.setItem(WELCOME_KEY, "1");
+    } catch {
+      /* storage blocked: the overlay simply returns on refresh */
+    }
+    setWelcome(false);
+  }, []);
+  // The newcomer is spotlighted while the logo reveal is still playing over the town.
+  const { goLive } = travel;
+  const spotlight = useCallback(
+    (id: string) => {
+      goLive();
+      select(id);
+      setFollow(true);
+      setResidentId(id);
+      try {
+        sessionStorage.setItem(RESIDENT_KEY, id);
+      } catch {
+        /* storage blocked: the story feed lasts until refresh */
+      }
+    },
+    [goLive, select],
+  );
+
+  const { push } = story;
+  const nudge = useCallback(
+    async (id: string, action: NudgeAction) => {
+      try {
+        const ack = await api.nudge(id, action);
+        // The story feed already narrates your own resident's whisper (from the rumor hop).
+        if (!(ack.applied && action === "rumor" && id === residentId)) push(ack.message, ack.applied ? "good" : "info");
+      } catch (e) {
+        push(errorDetail(e), "bad");
+      }
+    },
+    [push, residentId],
+  );
+
   const gazette = useGazette(live);
   const ui = useMemo(() => ({ select, setTab }), [select]);
   const scenario = useScenario(live, travel, ui);
@@ -120,8 +182,9 @@ export default function Home() {
               />
             )}
             {scenario.toast && <ScenarioToast toast={scenario.toast} pushed={!!gazette.headline && !past} />}
-            {(world?.active_shocks.length || world?.boycotts.length) ? (
+            {world && (
               <div className="pointer-events-none absolute bottom-6 left-6 flex flex-col items-start gap-1.5">
+                <StoryToasts toasts={past ? [] : story.toasts} />
                 {world.active_shocks.map((s) => (
                   <span key={s.type} className="pop-in rounded-full bg-ink px-3 py-1 text-xs font-semibold text-bg shadow-lg">
                     <span className="text-accent-3">◆</span> {s.label}
@@ -133,7 +196,7 @@ export default function Home() {
                   </span>
                 ))}
               </div>
-            ) : null}
+            )}
             {past ? (
               <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2">
                 <span className="glass pop-in inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold text-ink">
@@ -180,6 +243,7 @@ export default function Home() {
             following={follow && !!selectedId}
             onFollow={() => setFollow((f) => !f)}
             onStep={step}
+            onNudge={nudge}
           />
         ) : (
           <aside className="glass mb-3 mr-3 grid place-items-center rounded-2xl text-sm text-ink-3">
@@ -187,6 +251,7 @@ export default function Home() {
           </aside>
         )}
       </div>
+      {welcome && <WelcomeModal onSpawned={spotlight} onClose={closeWelcome} />}
     </main>
   );
 }

@@ -183,6 +183,13 @@ class Economy:
         self.treasury -= amount  # the caller credits the wallet with this identical value
         return amount
 
+    def absorb_estate(self, wallet: float) -> float:
+        """A departing resident's whole wallet returns to the treasury (any sign, unrounded),
+        so removing them leaves the conservation invariant untouched. Returns the amount moved;
+        the caller drops the resident, whose wallet held this identical value."""
+        self.treasury += wallet
+        return wallet
+
     def take_merchant_commission(self, recipients: int = 1) -> float:
         """Commission on this tick's sales, paid out of the treasury. With no eligible
         merchant on duty the commission stays in the treasury (it used to be deducted

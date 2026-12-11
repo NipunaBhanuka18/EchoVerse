@@ -28,6 +28,7 @@ import logging
 import math
 import random
 import re
+import zlib
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -39,7 +40,20 @@ from app.engine.economy import BREAD, TICKS_PER_HOUR, Economy
 from app.engine.history import Checkpoint, Timeline
 from app.engine.metrics import DEPRIVATION_HUNGER, FULL, Ablation, EngineStats
 from app.engine.map_grid import HOMES, MapGrid, SearchTrace, Tile
-from app.engine.residents import RESIDENTS, ResidentSeed, Schedule
+from app.engine.residents import (
+    DAY,
+    MAX_VISITORS,
+    RESIDENTS,
+    VISITOR_FALLBACK_NAMES,
+    VISITOR_GREED,
+    VISITOR_NAME_MAX,
+    VISITOR_SCHEDULE,
+    VISITOR_TEMPERAMENT,
+    VISITOR_TRAITS,
+    VISITOR_WALLET,
+    ResidentSeed,
+    Schedule,
+)
 from app.schemas.world import (
     Activity,
     ActiveShock,
@@ -62,6 +76,8 @@ from app.schemas.world import (
     HistoryTimeline,
     MarketPoint,
     Move,
+    NudgeAck,
+    NudgeAction,
     PlanCandidate,
     Personality,
     ResourceType,
@@ -115,6 +131,22 @@ RUMOR_HEADLINE_REACH = 5
 MAX_HEADLINES = 30
 BOYCOTT_TICKS = game_theory.BOYCOTT_HOURS * TICKS_PER_HOUR
 BOYCOTT_GRACE_TICKS = game_theory.BOYCOTT_COOLDOWN_HOURS * TICKS_PER_HOUR
+VISITOR_PREFIX = "v"  # custom residents are v01, v02, …; founders are a01–a16
+# Visitor nudges (external input, like God Mode: no cognition, no RNG draws).
+NUDGE_TICKS = 3 * TICKS_PER_HOUR  # a market nudge holds until they trade (or 3 game hours pass)
+NUDGE_COOLDOWN_TICKS = TICKS_PER_HOUR // 2  # per resident and action, in game time (paused = no repeats)
+NUDGE_STIMULUS = 50.0
+NUDGE_SOCIAL_RADIUS = 4.0  # tiles: "nearest resident within whispering distance"
+# Harmless small-town gossip a nudged resident can start when they know nothing new to share.
+# It names nobody, so it can never be weaponized against a resident's trust.
+TOWN_GOSSIP: tuple[str, ...] = (
+    "The farms are expecting a bumper harvest next week.",
+    "Someone saw a shooting star over the mine last night.",
+    "The Herald is working on a big story about the market.",
+    "A travelling band might play in the square soon.",
+    "There's talk of digging a new well near the houses.",
+    "A miner found a strange old coin in the deep seam.",
+)
 
 WORK_ZONE: dict[AgentRole, ZoneName] = {
     AgentRole.FARMER: ZoneName.FARM,
@@ -160,6 +192,8 @@ class Runtime:
     override: DecisionAction | None = None
     override_until: int = 0
     override_fresh: bool = False
+    nudge_until: int = 0  # visitor "Go to Market" nudge active until this tick (cleared once they trade)
+    nudge_fresh: bool = False  # a nudge just arrived: re-deliberate on the next think
     talk_until: int = 0
     busy_until: int = 0
     trade_retry_at: int = 0
@@ -192,6 +226,9 @@ class WorldEngine:
         self.lifetime_ticks = 0  # ticks run this process (excl. warm-up); survives resets like the meter
         self._subscribers: set[asyncio.Queue[tuple[str, str]]] = set()
         self._task: asyncio.Task[None] | None = None
+        # Visitor ids (v01, v02, …) only ever count up, even across resets and forks,
+        # so a recycled resident's id is never handed to someone else.
+        self._visitor_seq = 0
         self.reset()
 
     # ══ Lifecycle ═════════════════════════════════════════════════════════════
@@ -227,6 +264,7 @@ class WorldEngine:
         self._new_points: list[MarketPoint] = []
         self._new_headlines: list[Headline] = []
         self._effects: list[Effect] = []
+        self._nudged: dict[tuple[str, str], int] = {}  # (agent, action) → tick of the last applied nudge
         self.gatekeeper.reset_cooldowns()
 
         work_slots = self._allocate_work_tiles()
@@ -259,6 +297,7 @@ class WorldEngine:
             rt.talk_until = max(0, rt.talk_until - offset)
             rt.busy_until = max(0, rt.busy_until - offset)
             rt.override_until = max(0, rt.override_until - offset)
+            rt.nudge_until = max(0, rt.nudge_until - offset)
             rt.trade_retry_at = max(0, rt.trade_retry_at - offset)
             rt.hoarder_seen.clear()
         for a in self.agents.values():
@@ -294,7 +333,13 @@ class WorldEngine:
                 slots[r.id] = tiles[(i * step + step // 2) % len(tiles)]
         return slots
 
-    def _spawn(self, s: ResidentSeed, home: Tile, work: Tile) -> None:
+    def _spawn(self, s: ResidentSeed, home: Tile, work: Tile, *,
+               vitals: tuple[float, float] | None = None) -> AgentState:
+        if vitals is None:  # founding residents: two draws from the world RNG, in this order
+            hunger = round(self.rng.uniform(45, 68), 2)
+            energy = round(self.rng.uniform(70, 95), 2)
+        else:
+            hunger, energy = vitals
         greed = s.greed if s.greed is not None else bdi.TEMPERAMENT_GREED[s.temperament]
         agent = AgentState(
             id=s.id,
@@ -307,8 +352,8 @@ class WorldEngine:
             work=work,
             # Steady-state wake-up hunger (~45–68) so day 1 has a normal breakfast rush
             # instead of a glut that crashes the bread price by evening.
-            hunger=round(self.rng.uniform(45, 68), 2),
-            energy=round(self.rng.uniform(70, 95), 2),
+            hunger=hunger,
+            energy=energy,
             wallet=float(s.wallet),
             inventory={ResourceType.BREAD: s.bread, ResourceType.ORE: 0},
             bdi=BDIState(
@@ -319,6 +364,7 @@ class WorldEngine:
         agent.bdi.desires = bdi.appraise(agent, bread_base_price=self.economy.base_prices[BREAD])
         self.agents[s.id] = agent
         self.rt[s.id] = Runtime(schedule=s.schedule)
+        return agent
 
     async def start(self) -> None:
         if self._task is None:
@@ -388,7 +434,7 @@ class WorldEngine:
             self.rt[m.id].earned += pool / len(merchants)
 
         self.economy.tick_decay()
-        self.economy.set_money_factor(sum(a.wallet for a in self.agents.values()), self._reference_wallets)
+        self.economy.set_money_factor(sum(a.wallet for a in self.agents.values()), self._money_reference())
         self.economy.update_prices()
         if not self._warming:
             self._check_inflation()
@@ -494,6 +540,7 @@ class WorldEngine:
             bread_price=price,
             bread_base_price=self.economy.base_prices[BREAD],
             override=rt.override,
+            nudge_market=self.tick < rt.nudge_until,
         )
 
     def _think(self, a: AgentState, hour: int, hour_changed: bool) -> None:
@@ -524,9 +571,10 @@ class WorldEngine:
         if hour == sch.sleep % 24 and hour_changed:
             rt.leisure_spot = None  # pick a fresh hangout spot tomorrow
         override_changed, rt.override_fresh = rt.override_fresh, False
+        nudged, rt.nudge_fresh = rt.nudge_fresh, False
 
-        reason = bdi.reconsider_reason(mind.intention, mind.desires,
-                                       hour_changed=hour_changed, override_changed=override_changed)
+        reason = bdi.reconsider_reason(mind.intention, mind.desires, hour_changed=hour_changed,
+                                       override_changed=override_changed, nudged=nudged)
         if reason is None and not self.ablation.bdi:
             reason = "myopic"  # ablation: no commitment, re-deliberate every tick
         if reason is not None:
@@ -611,6 +659,7 @@ class WorldEngine:
                 a.activity = Activity.SLEEPING
             case "trade":
                 self._trade(a)
+                rt.nudge_until = 0  # the market nudge is fulfilled by one visit to the stalls
                 bdi.advance(intention)
             case "eat":
                 if a.inventory[BREAD] > 0:
@@ -1120,6 +1169,187 @@ class WorldEngine:
         return SandboxAck(applied=applied, tax_rate=e.tax_rate, base_tax_rate=self.base_tax,
                           bread_base_price=e.base_prices[BREAD], treasury=round(e.treasury, 2), wallet=wallet)
 
+    # ══ Visitor residents ("Enter EchoVerse") ═════════════════════════════════
+    def visitor_ids(self) -> list[str]:
+        """Active custom residents, oldest first (ids encode arrival order)."""
+        return sorted((i for i in self.agents if i.startswith(VISITOR_PREFIX)), key=lambda i: int(i[1:]))
+
+    def _money_reference(self) -> float:
+        """The money supply prices are calibrated to: the founders' purses plus one standard
+        purse per visitor, so treasury-funded newcomers don't read as inflation. With no
+        visitors this is exactly `_reference_wallets` (the default trajectory is unchanged)."""
+        visitors = sum(1 for i in self.agents if i.startswith(VISITOR_PREFIX))
+        return self._reference_wallets + VISITOR_WALLET * visitors
+
+    def spawn_visitor(self, name: str, role: AgentRole) -> tuple[AgentState, str | None]:
+        """A visitor moves in. Runs between ticks (never inside `step`). At most
+        `MAX_VISITORS` custom residents live at once: the oldest moves out first, and the
+        16 founders are never touched. Placement and vitals come from `zlib.crc32` of the
+        new id, so spawning takes no draws from the world RNG. Returns (agent, recycled id)."""
+        recycled: str | None = None
+        active = self.visitor_ids()
+        if len(active) >= MAX_VISITORS:
+            recycled = active[0]
+            self._retire_visitor(recycled)
+
+        self._visitor_seq += 1
+        aid = f"{VISITOR_PREFIX}{self._visitor_seq:02d}"
+        h = zlib.crc32(aid.encode())
+        clean = self._unique_name(
+            sanitize_visitor_name(name) or VISITOR_FALLBACK_NAMES[h % len(VISITOR_FALLBACK_NAMES)])
+        home = _pick_tile(self.grid.zone_tiles(ZoneName.RESIDENTIAL), h,
+                          taken={a.home for a in self.agents.values()})
+        zone_tiles = self.grid.zone_tiles(WORK_ZONE[role])
+        # Founders work on the even checkerboard squares; newcomers take the odd ones.
+        work = _pick_tile([t for t in zone_tiles if (t[0] + t[1]) % 2 == 1] or zone_tiles, h >> 8,
+                          taken={a.work for a in self.agents.values()})
+        seed = ResidentSeed(aid, clean, role, VISITOR_TEMPERAMENT, VISITOR_TRAITS,
+                            f"A newcomer who just moved to EchoVerse to work as a {role.value}.",
+                            0.0, 1, VISITOR_SCHEDULE.get(role, DAY), VISITOR_GREED)
+        agent = self._spawn(seed, home, work, vitals=(40.0 + h % 15, 80.0 + (h >> 4) % 15))
+        moved = self.economy.grant(VISITOR_WALLET, agent.wallet)
+        agent.wallet += moved  # exactly mirrors the treasury side (no re-rounding)
+
+        self._remember(agent, f"Moved into EchoVerse as a {role.value}, with {moved:.0f}c from the treasury.")
+        self._post("council", "Town Council", None,
+                   f"Welcome to EchoVerse, {clean}, our newest {role.value}!", "system", "engine")
+        return agent, recycled
+
+    def _retire_visitor(self, aid: str) -> None:
+        """Move a custom resident out: their wallet returns to the treasury and every
+        reference to them (trust, hoarder memory, trade history, boycott) is dropped."""
+        if not aid.startswith(VISITOR_PREFIX):
+            raise ValueError(f"founding resident {aid!r} can't be recycled")
+        a = self.agents.pop(aid)
+        del self.rt[aid]
+        estate = self.economy.absorb_estate(a.wallet)
+        for other_id, other in self.agents.items():
+            beliefs = other.bdi.beliefs
+            beliefs.trust_scores.pop(aid, None)
+            if aid in beliefs.known_hoarders:
+                beliefs.known_hoarders.remove(aid)
+            self.rt[other_id].hoarder_seen.pop(aid, None)  # keep in step with known_hoarders
+        self.trade_memory = {k: v for k, v in self.trade_memory.items() if aid not in k}
+        self.bubbles.pop(aid, None)
+        self.boycotts.pop(aid, None)
+        self._boycott_grace.pop(aid, None)
+        if self.cartel == aid:
+            self.cartel = None
+        self._adjacent = {pair for pair in self._adjacent if aid not in pair}
+        self._post("council", "Town Council", None,
+                   f"{a.name} has moved out of EchoVerse; their {estate:.0f}c returns to the treasury.",
+                   "system", "engine")
+
+    def _unique_name(self, name: str) -> str:
+        """Append a number when the name is taken, so rumors and the feed stay unambiguous."""
+        taken = {a.name.casefold() for a in self.agents.values()}
+        candidate, n = name, 1
+        while candidate.casefold() in taken:
+            n += 1
+            suffix = f" {n}"
+            candidate = name[:VISITOR_NAME_MAX - len(suffix)].rstrip() + suffix
+        return candidate
+
+    # ── Visitor nudges ───────────────────────────────────────────────────────
+    def nudge_cooldown(self, agent_id: str, action: NudgeAction) -> int:
+        """Game ticks until this resident can be nudged this way again (0 = now)."""
+        last = self._nudged.get((agent_id, action))
+        return 0 if last is None else max(0, last + NUDGE_COOLDOWN_TICKS - self.tick)
+
+    def nudge(self, agent_id: str, action: NudgeAction) -> NudgeAck:
+        """Runs between ticks. Raises KeyError for an unknown resident. Never calls cognition
+        and takes no RNG draws; money moves only through `Economy.grant`."""
+        a = self.agents[agent_id]
+        target: str | None = None
+        amount = 0.0
+        if action == "market":
+            applied, message = self._nudge_market(a)
+        elif action == "rumor":
+            applied, message, target = self._nudge_rumor(a)
+        else:
+            applied, message, amount = self._nudge_stimulus(a)
+        if applied:
+            self._nudged[(agent_id, action)] = self.tick
+        return NudgeAck(agent_id=a.id, action=action, applied=applied, message=message, target_id=target,
+                        amount=amount, wallet=round(a.wallet, 2), treasury=round(self.economy.treasury, 2))
+
+    def _nudge_market(self, a: AgentState) -> tuple[bool, str]:
+        first = a.name.split()[0]
+        ctx = self._context(a, self.clock.hour)
+        if ctx.sleep_window:
+            return False, f"{first} is asleep. The market can wait till morning."
+        if not ctx.can_shop:
+            if a.wallet < ctx.bread_price:
+                return False, f"{first} can't afford bread right now ({ctx.bread_price:.2f}c a loaf)."
+            return False, f"{first} just came back from the stalls. Try again in a moment."
+        rt = self.rt[a.id]
+        rt.nudge_until, rt.nudge_fresh = self.tick + NUDGE_TICKS, True  # BDI weighs it on the next tick
+        self.bubbles[a.id] = SpeechBubble(agent_id=a.id, text="Off to the market!",
+                                          expires_tick=self.tick + BUBBLE_TICKS)
+        self._remember(a, "A visitor suggested a trip to the market.")
+        return True, f"{first} is heading to the Market."
+
+    def _nudge_rumor(self, a: AgentState) -> tuple[bool, str, str | None]:
+        first = a.name.split()[0]
+        if a.activity is Activity.SLEEPING:
+            return False, f"{first} is asleep and can't whisper to anyone.", None
+        near = [(math.hypot(a.x - b.x, a.y - b.y), b.id, b) for b in self.agents.values()
+                if b.id != a.id and b.activity is not Activity.SLEEPING]
+        near = [n for n in near if n[0] <= NUDGE_SOCIAL_RADIUS]
+        if not near:
+            return False, f"Nobody is close enough to {first} to whisper to.", None
+        listener = min(near, key=lambda n: (n[0], n[1]))[2]
+        other = listener.name.split()[0]
+        if self._trust(listener, a.id) < -0.3:  # same refusal rule as `_propagate_rumor`
+            return False, f"{other} doesn't trust {first} enough to listen.", listener.id
+        known = set(listener.bdi.beliefs.active_rumors)
+        if not [r for r in a.bdi.beliefs.active_rumors if r not in known] and not self._pick_gossip(a, known):
+            return False, f"{first} has nothing new to tell {other}.", listener.id
+        self._propagate_rumor(a, listener)  # the existing cascade: reach, hops, headline, trust penalty
+        rid = listener.bdi.beliefs.active_rumors[-1]
+        text = self.rumors[rid].text
+        self._remember(a, f'Whispered to {other}: "{text}"')
+        self._remember(listener, f'{first} whispered: "{text}"')
+        self.bubbles[a.id] = SpeechBubble(agent_id=a.id, text="Psst… did you hear?",
+                                          expires_tick=self.tick + BUBBLE_TICKS)
+        opts = LISTENER_REACTIONS["rumor"]
+        self.bubbles[listener.id] = SpeechBubble(agent_id=listener.id,
+                                                 text=opts[(self.tick + int(listener.id[1:])) % len(opts)],
+                                                 expires_tick=self.tick + BUBBLE_TICKS - 10)
+        return True, f"{first} whispered a rumor to {other}.", listener.id
+
+    def _pick_gossip(self, a: AgentState, listener_knows: set[str]) -> bool:
+        """Give `a` a harmless town rumor the listener hasn't heard (created once per text).
+        Deterministic: the starting pick is crc32 of (speaker, tick). False if none is left."""
+        by_text = {r.text: r.id for r in self.rumors.values() if r.text in TOWN_GOSSIP}
+        start = zlib.crc32(f"{a.id}:{self.tick}".encode()) % len(TOWN_GOSSIP)
+        for k in range(len(TOWN_GOSSIP)):
+            text = TOWN_GOSSIP[(start + k) % len(TOWN_GOSSIP)]
+            rid = by_text.get(text)
+            if rid is not None and rid in listener_knows:
+                continue
+            if rid is None:
+                rid = f"r{len(self.rumors) + 1}"
+                self.rumors[rid] = Rumor(id=rid, text=text, origin_id=a.id, created_tick=self.tick)
+            if rid not in a.bdi.beliefs.active_rumors:
+                self._learn_rumor(a, rid)  # last-learned: `_propagate_rumor` shares exactly this one
+            else:  # already known: move it to the end so it is the one passed on
+                a.bdi.beliefs.active_rumors.remove(rid)
+                a.bdi.beliefs.active_rumors.append(rid)
+            return True
+        return False
+
+    def _nudge_stimulus(self, a: AgentState) -> tuple[bool, str, float]:
+        first = a.name.split()[0]
+        amount = min(NUDGE_STIMULUS, max(0.0, self.economy.treasury))  # never overdraws the treasury
+        if amount <= 0:
+            return False, "The town treasury is empty.", 0.0
+        moved = self.economy.grant(amount, a.wallet)
+        a.wallet += moved  # exactly mirrors the treasury side (no re-rounding)
+        self._effect("coins", a.id, f"+{moved:.0f}c")
+        self._remember(a, f"Received {moved:.0f}c from the treasury, thanks to a visitor.")
+        return True, f"{first} received {moved:.0f}c from the treasury.", moved
+
     # ══ Time travel ═══════════════════════════════════════════════════════════
     def _mark(self, kind: str, label: str) -> None:
         c = self.clock
@@ -1198,6 +1428,7 @@ class WorldEngine:
         self._seq = st["seq"]
         self._tax_override = st["tax_override"]
         self._adjacent = set(st["adjacent"])
+        self._nudged = {}  # nudge cooldowns are about the visitor's clicks, not world state
         self._drain_pending()
         # Rebase the checkpoint's cooldown ages onto "now" and restore pending decisions,
         # so the replay is bit-for-bit identical to the original timeline (mock brain).
@@ -1257,7 +1488,7 @@ class WorldEngine:
         ctx = self._context(a, self.clock.hour)
         nudged = bdi.option_utilities(a, mind.desires, ctx)
         plain = bdi.option_utilities(a, mind.desires, bdi.Context(**{**{
-            f: getattr(ctx, f) for f in ctx.__slots__}, "override": None}))
+            f: getattr(ctx, f) for f in ctx.__slots__}, "override": None, "nudge_market": False}))
         chosen = mind.intention.goal if mind.intention else None
         actual = self.economy.prices[BREAD]
         err = mind.beliefs.perceived_bread_price - actual
@@ -1478,6 +1709,22 @@ class WorldEngine:
 
     def broadcast_delta(self) -> None:
         self._broadcast("delta", self.delta().model_dump_json())
+
+
+_NAME_JUNK = re.compile(r"[^\w '.\-]+")
+
+
+def sanitize_visitor_name(raw: str) -> str:
+    """Letters, digits, spaces and ' . - only; whitespace collapsed; at most 20 characters.
+    Returns "" when nothing usable is left (the caller falls back to a town name)."""
+    text = _NAME_JUNK.sub(" ", raw.replace("_", " "))
+    text = re.sub(r"\s+", " ", text).strip(" '.-")
+    return text[:VISITOR_NAME_MAX].rstrip(" '.-")
+
+
+def _pick_tile(tiles: list[Tile], h: int, *, taken: set[Tile]) -> Tile:
+    free = [t for t in tiles if t not in taken] or tiles
+    return free[h % len(free)]
 
 
 def _clamp(v: float) -> float:

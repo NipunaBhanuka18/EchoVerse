@@ -84,6 +84,12 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - **BDI is the decision-maker.** `engine/bdi.py` stays pure (no engine or IO imports beyond schemas).
   The engine executes plan steps. Cognition only adds `OVERRIDE_BONUS` to one option's utility.
   It never sets an intention, and it can never override sleep or pull an agent off shift for leisure.
+- **Visitor nudges** (`POST /api/v1/residents/{id}/nudge`) are external input, never cognition, and take no
+  RNG draws. `market` sets `Context.nudge_market` (+`NUDGE_BONUS` to EAT, full market plan) only when the
+  agent can shop and is outside its sleep window; BDI still chooses, and the nudge clears after one trade.
+  `rumor` reuses `_propagate_rumor`; a resident with nothing new draws from the fixed, name-free
+  `TOWN_GOSSIP` pool (≤6 rumors ever, never negative). `stimulus` is a `grant` clamped to the treasury
+  (never overdraws it). One applied nudge per resident and action per `NUDGE_COOLDOWN_TICKS` (429).
 - **Bargaining is the only way bread changes hands with a merchant.** Payoff constants live in
   `engine/game_theory.py` and are covered by `test_payoff_matrix_matches_spec`. Change them only with
   a 6-day headless run reporting the fair/betrayal/deadlock split.
@@ -109,7 +115,12 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   `PRICE_EASING` and clamped to `[0.25×, 25×]` base. Change constants only with a calibration run
   (a 6-day headless sim per shock) noted in the PR.
 - Money only moves through `Economy` methods (`buy`, `pay_wage_tick`, `take_merchant_commission`,
-  `grant` for sandbox stimulus/fines, shocks). The treasury may run a deficit. That is intentional.
+  `grant` for sandbox stimulus/fines and visitor purses, `absorb_estate` when a visitor moves out, shocks).
+  The treasury may run a deficit. That is intentional.
+- Visitor residents (`POST /api/v1/residents/spawn`) are external input, like God Mode: ids `v01…` never
+  repeat, at most `MAX_VISITORS` live at once (oldest recycled, founders `a01–a16` never), and spawning
+  takes no draws from either RNG (placement and vitals come from `zlib.crc32`). Each visitor adds
+  `VISITOR_WALLET` to the money-supply reference, so with no visitors the trajectory is unchanged.
 - **Conservation invariant:** `Σ wallets + treasury − economy.export_revenue_total` is constant (ore
   exports are the only exogenous money). Every transfer debits and credits the *identical* float; never
   round one side. Commission is only taken when a merchant can receive it. See `tests/test_invariants.py`.

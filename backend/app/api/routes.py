@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 from sse_starlette.sse import EventSourceResponse
 
+from app.engine.residents import MAX_VISITORS
 from app.engine.simulation import WorldEngine
 from app.schemas.world import (
     ActiveShock,
@@ -17,6 +18,8 @@ from app.schemas.world import (
     BDITrace,
     ControlCommand,
     GodModeEvent,
+    NudgeAck,
+    NudgeRequest,
     HistoryTimeline,
     ReplayAck,
     SandboxAck,
@@ -24,6 +27,8 @@ from app.schemas.world import (
     ScenarioAck,
     ScientificMetrics,
     ShockType,
+    SpawnAck,
+    SpawnRequest,
     TelemetryReport,
     TownMap,
     TrustNetwork,
@@ -218,3 +223,29 @@ async def bdi_trace(agent_id: str, engine: WorldEngine = Depends(get_engine)) ->
 async def scientific_metrics(engine: WorldEngine = Depends(get_engine)) -> ScientificMetrics:
     """R_avoid, fallback rate, intention-nudge/completion rates, belief error, deprivation, trade success."""
     return engine.metrics()
+
+
+@router.post("/api/v1/residents/spawn", response_model=SpawnAck)
+async def spawn_resident(req: SpawnRequest, engine: WorldEngine = Depends(get_engine)) -> SpawnAck:
+    """A visitor moves in as a new resident (home, wallet, traits and BDI owned by the engine).
+    At most MAX_VISITORS custom residents live at once: the oldest moves out first."""
+    agent, recycled = engine.spawn_visitor(req.name, req.role)
+    # Deltas only update residents a client already knows: resync everyone with a snapshot.
+    engine.broadcast_snapshot()
+    return SpawnAck(accepted=True, agent=agent.model_copy(deep=True), recycled_id=recycled,
+                    visitors=len(engine.visitor_ids()), max_visitors=MAX_VISITORS)
+
+
+@router.post("/api/v1/residents/{agent_id}/nudge", response_model=NudgeAck)
+async def nudge_resident(agent_id: str, req: NudgeRequest, engine: WorldEngine = Depends(get_engine)) -> NudgeAck:
+    """Visitor micro-interaction: send a resident to market, have them whisper a rumor to
+    their nearest neighbour, or give them a 50c treasury stimulus (never overdraws it).
+    `applied: false` explains why the resident couldn't (asleep, broke, nobody near)."""
+    if agent_id not in engine.agents:
+        raise HTTPException(404, f"unknown agent {agent_id!r}")
+    wait = engine.nudge_cooldown(agent_id, req.action)
+    if wait:
+        raise HTTPException(429, f"Give them a moment: try again in {wait} game minutes.")
+    ack = engine.nudge(agent_id, req.action)
+    engine.broadcast_delta()  # bubbles, coins and rumors show up for everyone right away
+    return ack

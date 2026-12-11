@@ -6,7 +6,7 @@ import TownPulseFeed from "./TownPulseFeed";
 import TrustGraph from "./TrustGraph";
 import { usePolling } from "@/hooks/usePolling";
 import { api } from "@/lib/api";
-import type { AgentState, WorldSnapshot } from "@/lib/types";
+import type { AgentState, NudgeAction, WorldSnapshot } from "@/lib/types";
 
 export type Tab = "pulse" | "inspector" | "economy" | "network";
 
@@ -21,9 +21,10 @@ interface Props {
   following: boolean;
   onFollow: () => void;
   onStep: (dir: -1 | 1) => void;
+  onNudge: (id: string, action: NudgeAction) => Promise<void>;
 }
 
-export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick, following, onFollow, onStep }: Props) {
+export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick, following, onFollow, onStep, onNudge }: Props) {
   const thinking = world.cognition.thinking.length;
   // While scrubbing, the graph is the one from that checkpoint (static → poll slowly).
   const network = usePolling(() => api.network(historyTick), tab === "network", historyTick === null ? 2000 : 60000, historyTick);
@@ -78,6 +79,7 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect, his
             following={following}
             onFollow={onFollow}
             onStep={onStep}
+            onNudge={historyTick === null ? onNudge : undefined}
           />
         )}
         {tab === "economy" && <EconomyChart history={world.history} market={world.market} trades={world.trades} />}

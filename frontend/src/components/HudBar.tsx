@@ -6,6 +6,7 @@ import ThemeToggle from "./ThemeToggle";
 import { usePolling } from "@/hooks/usePolling";
 import type { ConnectionState } from "@/hooks/useWorldStream";
 import { api } from "@/lib/api";
+import { exportTownSnapshot } from "@/lib/snapshot";
 import { fmtClock } from "@/lib/theme";
 import type { ScenarioName, WorldSnapshot } from "@/lib/types";
 
@@ -99,6 +100,43 @@ function ScenarioMenu({ onStart, running }: { onStart: (n: ScenarioName) => void
         </div>
       )}
     </div>
+  );
+}
+
+/** 1-click Town Snapshot: downloads the live map as echoverse-snapshot.png. */
+function SnapshotButton() {
+  const [state, setState] = useState<"idle" | "done" | "error">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const shoot = async () => {
+    try {
+      await exportTownSnapshot();
+      setState("done");
+    } catch {
+      setState("error");
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 1600);
+  };
+  const label = state === "done" ? "Snapshot saved" : state === "error" ? "Snapshot failed" : "Download a PNG snapshot of the town";
+  return (
+    <button
+      onClick={shoot}
+      aria-label={label}
+      title={state === "idle" ? "Town snapshot (PNG)" : label}
+      className="grid h-9 w-9 place-items-center rounded-full bg-surface-2 text-ink-2 ring-1 ring-line transition hover:scale-105 hover:text-ink active:scale-95"
+    >
+      {state === "idle" ? (
+        <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </svg>
+      ) : (
+        <span aria-hidden className={`pop-in text-sm font-bold ${state === "done" ? "text-ink" : "text-ink-3"}`}>
+          {state === "done" ? "✓" : "!"}
+        </span>
+      )}
+    </button>
   );
 }
 
@@ -205,6 +243,7 @@ export default function HudBar({ world, status, onScenario, scenarioRunning }: H
                 ↺ Reset
               </button>
             </div>
+            <SnapshotButton />
             <ThemeToggle />
           </div>
         </>

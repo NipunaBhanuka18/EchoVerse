@@ -321,6 +321,80 @@ body::after {
   animation: gazette-drop 0.7s cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
+/* ── Welcome overlay & logo reveal ("Enter EchoVerse") — transform/opacity only ── */
+@keyframes welcome-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.welcome-in {
+  animation: welcome-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes welcome-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+.welcome-out {
+  animation: welcome-out 0.38s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+/* The emblem swells, then rushes toward the viewer and dissolves into the town (1.2 s). */
+@keyframes logo-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(16);
+  }
+}
+.logo-reveal {
+  animation: logo-reveal 1.2s cubic-bezier(0.7, 0, 0.3, 1) forwards;
+}
+@keyframes reveal-ring {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  30% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(5);
+  }
+}
+.reveal-ring {
+  animation: reveal-ring 1.2s cubic-bezier(0.22, 1, 0.36, 1) 0.15s both;
+}
+@keyframes veil-out {
+  0%,
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.veil-out {
+  animation: veil-out 1.2s ease-in forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spring-in,
   .pop-in,
@@ -333,10 +407,16 @@ body::after {
   .pulse-soft,
   .rumor-travel,
   .popover-in,
-  .gazette-drop {
+  .gazette-drop,
+  .welcome-in,
+  .welcome-out,
+  .logo-reveal,
+  .reveal-ring,
+  .veil-out {
     animation: none !important;
   }
-  .rumor-travel {
+  .rumor-travel,
+  .reveal-ring {
     opacity: 0 !important;
   }
   .parallax {

@@ -37,6 +37,19 @@ class ResidentSeed:
     greed: float | None = None  # overrides the temperament default
 
 
+# ── Visitor-created residents ("Enter EchoVerse") ─────────────────────────────
+MAX_VISITORS = 4  # at most this many custom residents at once; the oldest is recycled
+VISITOR_WALLET = 60.0  # standard starting purse, granted by the town treasury
+VISITOR_NAME_MAX = 20
+VISITOR_TEMPERAMENT = T.CHEERFUL  # talkative enough to be heard in encounters…
+VISITOR_GREED = 0.4  # …with a balanced temptation to defect (residents span 0.1–0.85)
+VISITOR_TRAITS: tuple[str, ...] = ("curious", "newcomer")
+VISITOR_SCHEDULE: dict[AgentRole, Schedule] = {R.MERCHANT: MARKET_HOURS, R.JOURNALIST: PRESS}
+VISITOR_FALLBACK_NAMES: tuple[str, ...] = (
+    "Wren Ashdown", "Hollis Marsh", "Elsie Thatch", "Rowan Brook", "Tamsin Vale", "Corin Hale",
+    "Maple Quill", "Ansel Rook", "Briony Kettle", "Ezra Penhallow", "Nia Fairweather", "Odo Bramble",
+)
+
 RESIDENTS: tuple[ResidentSeed, ...] = (
     # Farmers
     ResidentSeed("a01", "Mara Fenwick", R.FARMER, T.CHEERFUL, ("hardworking", "generous"),

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { GOAL_META, ROLE_COLOR, ROLE_GLYPH, STEP_LABEL, moodStyle } from "@/lib/theme";
-import type { AgentState, Rumor } from "@/lib/types";
+import type { AgentState, NudgeAction, Rumor } from "@/lib/types";
 
 function Meter({ label, value, grad, hint }: { label: string; value: number; grad: string; hint?: string }) {
   const pct = Math.max(0, Math.min(100, value * 100));
@@ -45,6 +45,48 @@ interface Props {
   following: boolean;
   onFollow: () => void;
   onStep: (dir: -1 | 1) => void;
+  /** Live world only: visitor nudges (absent while viewing the past). */
+  onNudge?: (id: string, action: NudgeAction) => Promise<void>;
+}
+
+const NUDGES: { id: NudgeAction; icon: string; label: string; hint: string }[] = [
+  { id: "market", icon: "🧺", label: "Go to Market", hint: "Send them to the stalls to trade for bread" },
+  { id: "rumor", icon: "🤫", label: "Whisper Rumor", hint: "They whisper a rumor to the nearest resident" },
+  { id: "stimulus", icon: "🪙", label: "Stimulus (+50c)", hint: "50 coins from the town treasury" },
+];
+
+/** "Resident Nudges": tiny visitor levers. The engine decides if and how they happen. */
+function NudgeBar({ agentId, onNudge }: { agentId: string; onNudge: NonNullable<Props["onNudge"]> }) {
+  const [busy, setBusy] = useState<NudgeAction | null>(null);
+  const run = async (action: NudgeAction) => {
+    setBusy(action);
+    try {
+      await onNudge(agentId, action);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="rounded-2xl bg-surface-2 p-2.5 ring-1 ring-line">
+      <div className="eyebrow mb-1.5 px-0.5">Resident nudges</div>
+      <div className="flex flex-wrap gap-1.5">
+        {NUDGES.map((n) => (
+          <button
+            key={n.id}
+            onClick={() => run(n.id)}
+            disabled={busy !== null}
+            title={n.hint}
+            className="inline-flex items-center gap-1.5 rounded-full bg-surface-solid px-3 py-1.5 text-[12px] font-semibold text-ink ring-1 ring-line transition hover:-translate-y-0.5 hover:ring-accent/50 active:scale-95 disabled:cursor-wait disabled:opacity-60"
+          >
+            <span aria-hidden className={busy === n.id ? "pulse-soft" : ""}>
+              {n.icon}
+            </span>
+            {n.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function SpectatorBar({ following, onFollow, onStep }: Pick<Props, "following" | "onFollow" | "onStep">) {
@@ -69,7 +111,7 @@ function SpectatorBar({ following, onFollow, onStep }: Pick<Props, "following" |
   );
 }
 
-export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep }: Props) {
+export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep, onNudge }: Props) {
   // The BDI stack, memories and inventory aren't in the per-tick stream: poll the detail endpoint.
   const [detail, setDetail] = useState<AgentState | null>(null);
   const id = agent?.id;
@@ -126,6 +168,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect,
   return (
     <div key={agent.id} className="spring-in space-y-3 p-3">
       <SpectatorBar following={following} onFollow={onFollow} onStep={onStep} />
+      {onNudge && (agent.id.startsWith("v") || following) && <NudgeBar agentId={agent.id} onNudge={onNudge} />}
       {/* Identity */}
       <div className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
         <div className="flex items-start gap-3">

@@ -8,7 +8,11 @@ import type {
   SandboxCommand,
   ScenarioAck,
   ScenarioName,
+  NudgeAck,
+  NudgeAction,
   ScientificMetrics,
+  SpawnAck,
+  SpawnRequest,
   TelemetryReport,
   TownMap,
   TrustNetwork,
@@ -27,6 +31,8 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const api = {
+  /** Cheap liveness ping; also wakes a sleeping (free-tier) backend early. */
+  health: (signal?: AbortSignal) => fetch(`${API_URL}/health`, { signal, cache: "no-store" }).then((r) => json<{ status: string }>(r)),
   map: () => fetch(`${API_URL}/api/v1/map`).then((r) => json<TownMap>(r)),
   agent: (id: string) => fetch(`${API_URL}/api/v1/agents/${id}`).then((r) => json<AgentState>(r)),
   godMode: (ev: GodModeEvent) =>
@@ -59,4 +65,29 @@ export const api = {
   xray: (id: string) => fetch(`${API_URL}/api/v1/agents/${id}/xray`).then((r) => json<XRayView>(r)),
   scenario: (name: ScenarioName) =>
     fetch(`${API_URL}/api/v1/scenarios/${name}`, { method: "POST" }).then((r) => json<ScenarioAck>(r)),
+  spawn: (req: SpawnRequest) =>
+    fetch(`${API_URL}/api/v1/residents/spawn`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(req),
+    }).then((r) => json<SpawnAck>(r)),
+  nudge: (id: string, action: NudgeAction) =>
+    fetch(`${API_URL}/api/v1/residents/${id}/nudge`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action }),
+    }).then((r) => json<NudgeAck>(r)),
 };
+
+/** The human-readable part of an API error (FastAPI's `detail`), for toasts. */
+export function errorDetail(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const body = msg.replace(/^\d{3}: /, "");
+  try {
+    const detail = (JSON.parse(body) as { detail?: unknown }).detail;
+    if (typeof detail === "string") return detail;
+  } catch {
+    /* not JSON */
+  }
+  return msg.startsWith("Failed to fetch") || msg.includes("NetworkError") ? "The town didn't answer." : body.slice(0, 120);
+}

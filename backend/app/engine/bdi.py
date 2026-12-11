@@ -69,6 +69,7 @@ OVERRIDE_GOAL: dict[DecisionAction, IntentionGoal] = {
     DecisionAction.COMPLAIN: G.SOCIALIZE,
 }
 OVERRIDE_BONUS = 0.4
+NUDGE_BONUS = 1.0  # lifts EAT above any waking option (work ≤ 0.9, rest ≤ 0.95)
 URGENT_SURVIVAL = 0.75
 PERCEPTION_AT_MARKET = 0.25
 PERCEPTION_ELSEWHERE = 0.01
@@ -101,6 +102,9 @@ class Context:
     bread_price: float
     bread_base_price: float
     override: DecisionAction | None = None
+    # A visitor's "Go to Market" nudge (external input, like God Mode). Not cognition: it may
+    # outrank a shift, but never sleep, and only when the agent can actually buy bread.
+    nudge_market: bool = False
 
 
 # ── 1. Perceive ───────────────────────────────────────────────────────────────
@@ -126,7 +130,7 @@ def appraise(a: AgentState, *, bread_base_price: float) -> Desires:
 
 # ── 3. Reconsider ─────────────────────────────────────────────────────────────
 def reconsider_reason(
-    i: Intention | None, d: Desires, *, hour_changed: bool, override_changed: bool
+    i: Intention | None, d: Desires, *, hour_changed: bool, override_changed: bool, nudged: bool = False
 ) -> str | None:
     """Why the agent should re-deliberate now, or None to stay committed."""
     if i is None:
@@ -137,6 +141,8 @@ def reconsider_reason(
         return "intention_failed"
     if override_changed:
         return "cognition_nudge"
+    if nudged:
+        return "visitor_nudge"  # an external input, counted apart from cognition
     if hour_changed:
         return "hour_boundary"
     if d.survival >= URGENT_SURVIVAL and i.goal not in (G.EAT, G.REST, G.SLEEP):
@@ -169,11 +175,15 @@ def option_utilities(a: AgentState, d: Desires, ctx: Context) -> dict[IntentionG
             allowed = False
         if allowed:
             u[goal] += OVERRIDE_BONUS
+    if ctx.nudge_market and ctx.can_shop and not ctx.sleep_window:
+        u[G.EAT] += NUDGE_BONUS
     return u
 
 
 def _reason(goal: IntentionGoal, a: AgentState, d: Desires, ctx: Context) -> str:
     match goal:
+        case G.EAT if ctx.nudge_market and ctx.can_shop:
+            return f"Nudged by a visitor — off to the market to trade for bread (hunger {a.hunger:.0f}/100)"
         case G.EAT:
             return (f"Hunger {a.hunger:.0f}/100 — bread believed ~{a.bdi.beliefs.perceived_bread_price:.2f}c"
                     + (", one in pocket" if ctx.has_bread else ", heading to the stalls"))
@@ -194,8 +204,8 @@ def deliberate(a: AgentState, d: Desires, ctx: Context) -> Intention:
     # Deterministic tie-break: enum declaration order.
     goal = max(utilities, key=lambda g: (utilities[g], -list(G).index(g)))
     plan = list(PLANS[goal])
-    if goal is G.EAT and ctx.has_bread:
-        plan = ["eat"]
+    if goal is G.EAT and ctx.has_bread and not (ctx.nudge_market and ctx.can_shop):
+        plan = ["eat"]  # (a market nudge walks to the stalls even with bread in pocket)
     overridden = ctx.override is not None and OVERRIDE_GOAL.get(ctx.override) is goal
     return Intention(
         goal=goal,

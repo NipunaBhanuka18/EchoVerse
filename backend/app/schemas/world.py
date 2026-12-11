@@ -503,6 +503,43 @@ class SandboxAck(Strict):
     wallet: float | None = Field(default=None, description="The granted/fined resident's wallet afterwards.")
 
 
+# ── Visitor onboarding ("Enter EchoVerse") ───────────────────────────────────
+class SpawnRequest(Strict):
+    """A visitor moves in. The engine sanitizes the name (≤20 chars; blank → a town name)
+    and owns everything else: home, workplace, wallet, traits and BDI state."""
+
+    name: str = Field(default="", max_length=64)
+    role: AgentRole
+
+
+class SpawnAck(Strict):
+    accepted: bool
+    agent: AgentState
+    recycled_id: str | None = Field(default=None, description="Oldest custom resident moved out to stay under the cap.")
+    visitors: int = Field(description="Custom residents now active (never more than the cap).")
+    max_visitors: int
+
+
+NudgeAction = Literal["market", "rumor", "stimulus"]
+
+
+class NudgeRequest(Strict):
+    """A visitor nudges one resident. The engine decides whether and how it happens."""
+
+    action: NudgeAction
+
+
+class NudgeAck(Strict):
+    agent_id: str
+    action: NudgeAction
+    applied: bool = Field(description="False when the resident couldn't act (asleep, broke, nobody near, …).")
+    message: str
+    target_id: str | None = Field(default=None, description="Who heard the whispered rumor.")
+    amount: float = Field(default=0.0, description="Coins moved from the treasury (stimulus).")
+    wallet: float
+    treasury: float
+
+
 # ── Explainability & scientific metrics ──────────────────────────────────────
 class DecisionRecord(Strict):
     """One intention switch: when, why, and what won."""

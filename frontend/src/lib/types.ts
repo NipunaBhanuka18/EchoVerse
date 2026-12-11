@@ -379,6 +379,37 @@ export interface SandboxAck {
   wallet: number | null;
 }
 
+// ── Visitor onboarding ("Enter EchoVerse") ────────────────────────────────────
+export interface SpawnRequest {
+  name: string;
+  role: AgentRole;
+}
+
+export interface SpawnAck {
+  accepted: boolean;
+  agent: AgentState;
+  recycled_id: string | null;
+  visitors: number;
+  max_visitors: number;
+}
+
+export type NudgeAction = "market" | "rumor" | "stimulus";
+
+export interface NudgeRequest {
+  action: NudgeAction;
+}
+
+export interface NudgeAck {
+  agent_id: string;
+  action: NudgeAction;
+  applied: boolean;
+  message: string;
+  target_id: string | null;
+  amount: number;
+  wallet: number;
+  treasury: number;
+}
+
 // ── Explainability & scientific metrics (no UI; for API consumers) ─────────────
 export interface DecisionRecord {
   tick: number;
