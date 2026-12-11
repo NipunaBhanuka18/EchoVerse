@@ -191,10 +191,44 @@ Legend: `[x]` done · `[ ]` open
       nudge/completion rates and more
 - [x] `docs/TECHNICAL_REPORT.md`: invariants, payoff inequalities, gatekeeper metrics, protocol, assumptions, limitations
 
+## Phase 4.5: Visitor Sandbox, Isolated Sessions & Mobile ✅
+
+**Per-session isolated worlds** (`backend/app/sessions.py`, `tests/test_sessions.py`)
+- [x] `X-Session-Id` header / `?session_id=` stream param → one `WorldEngine` per visitor (`"default"` when absent,
+      malformed ids → 400). The frontend keeps a per-tab id in `sessionStorage`
+- [x] New worlds are ~10 ms deep copies of one pre-warmed template (bit-identical to a cold start) instead of a
+      1.3 s blocking warm-up; `reset()` restores the pristine copy
+- [x] Worlds tick only while watched; max 25 (LRU, unwatched first); 10-minute idle expiry; evicted streams get
+      `close` and reconnect
+- [x] `CognitionLedger`: Gemini client, `LLM_CALL_BUDGET`, `LLM_MAX_INFLIGHT` and the meter shared by every session
+
+**Visitor onboarding** (`POST /api/v1/residents/spawn`, `WelcomeModal.tsx`)
+- [x] Name (sanitized, ≤20 chars, blank → town name, duplicates numbered) + role; home in the Residential zone,
+      balanced traits, 60c treasury-granted purse, intention deliberated immediately
+- [x] At most 4 visitors per world (oldest recycled, founders never); the estate returns via
+      `Economy.absorb_estate`, all references dropped; money conservation holds; no RNG draws
+- [x] 1.2 s logo reveal, Follow camera on the newcomer, `/health` wake-up ping while typing, sessionStorage-gated
+
+**Resident nudges** (`POST /api/v1/residents/{id}/nudge`)
+- [x] `market`: `NUDGE_BONUS` (+1.0) on *eat* via a pure `bdi.Context` flag, immediate re-deliberation, never during
+      sleep, clears after one trade; `rumor`: nearest awake resident within 4 tiles via the existing cascade, with a
+      bounded, name-free gossip pool; `stimulus`: +50c clamped to the treasury
+- [x] Half-game-hour cooldown per resident and action (429); counted as `visitor_nudge`, never as cognition
+- [x] "Your Resident's Story" toasts, nudge pill bar in the Inspector, 1-click PNG town snapshot
+
+**Mobile app layout** (`MobileShell.tsx`, `useIsMobile.ts`)
+- [x] < 768 px: zero-scroll `h-dvh` shell, one-row HUD with the always-visible LLM meter and a `⋯` drawer, map in the
+      top 46 %, Follow / X-Ray thumb pills, 4-tab workspace that jumps to the Inspector on any resident tap
+- [x] Touch-sized canvas hit radius, DPR re-read on resize, bubbles scaled for small maps; desktop tree unchanged
+
+**Polish**
+- [x] Economy and Network tabs rebuilt on shared `Panel` / `Kpi` cards (semantic accents, tabular numerals)
+- [x] Gazette **Inspect** selects + follows the story's resident; **Dismiss** closes it (desktop and mobile)
+
 ## Phase 5: Persistent Memory ⏳
 
 - [ ] Append-only event log (SQLite via `aiosqlite`): ticks, decisions, shocks, posts
 - [ ] Persist the checkpoint timeline across restarts. Replay logged cognition outputs exactly
 - [ ] Long-term memory: nightly summarisation of episodic memories (mock template / LLM within budget)
 - [ ] Save/load named worlds. Export a run as JSON
-- [ ] Multi-client spectating with shared God Mode permissions
+- [ ] Shareable worlds: invite others into your session (read-only spectators or shared God Mode)

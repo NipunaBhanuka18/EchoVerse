@@ -35,10 +35,12 @@ Each invariant is asserted by the listed test on real multi-day runs.
 |---|---|---|
 | I1 | **Bit-for-bit replay.** Restoring the checkpoint at hour *h* and running to hour *h′* (mock brain) reproduces the original timeline exactly: both RNG streams, coordinates, wallets, beliefs, trust matrices, intentions, runtime paths, market state, and all logs. SHA-256 digests are equal | `test_deterministic_replay.py` (Hour 24 → 48, plus 6 daytime checkpoints across 3 seeds) |
 | I2 | **Counterfactual sensitivity.** Injecting a shock after the restore changes the future (digests differ, bread supply drops). Replaying again without it returns to the original digest | `test_counterfactual_shock_diverges` |
-| I3 | **Money conservation.** `Σ wallets + treasury − export_revenue_total` is constant. Ore exports are the only exogenous money; wages, purchases, bargaining surplus, commission, stimulus, taxes and sandbox grants/fines are transfers | `test_invariants.py::test_money_is_conserved_…` (3 seeds × 3 days with stimulus, drought, sandbox, cartel) |
+| I3 | **Money conservation.** `Σ wallets + treasury − export_revenue_total` is constant. Ore exports are the only exogenous money; wages, purchases, bargaining surplus, commission, stimulus, taxes, sandbox grants/fines, visitor purses (`Economy.grant`), departing visitors' estates (`Economy.absorb_estate`) and nudge stimuli are transfers | `test_invariants.py::test_money_is_conserved_…` (3 seeds × 3 days with stimulus, drought, sandbox, cartel); `test_visitors.py` (10 spawns with 6 recycled over 2 days; a day of nudges; treasury-clamped stimulus) |
 | I4 | **Bounds.** hunger, energy ∈ [0, 100]; trust ∈ [−1, 1]; wallets ≥ 0; inventory ≥ 0; supply ≥ 0; price ∈ [0.25×, 25×] base | same test, sampled every 37 ticks |
 | I5 | **LLM boundary.** Cognition can only return `AgentDecision {action, dialogue, social_post, trust_delta}` (strict Pydantic, `extra="forbid"`), never coordinates, prices or money. Its only behavioral effect is +`OVERRIDE_BONUS` (0.4) on one BDI option for one game hour, and it can't override sleep | `test_brain.py`, `test_bdi.py` |
 | I6 | **Instrumentation neutrality.** Metric counters are write-only, and the default ablation is the full model | `test_default_ablation_is_the_full_model`, `test_xray_is_read_only`, `test_trace_is_read_only` |
+| I7 | **Visitor-input neutrality.** With no visitors, the trajectory is the original one. Spawns and nudges take no RNG draws, so a world with visitors still replays bit-for-bit from its checkpoints. A market nudge never overrides the sleep window and needs the coins for bread | `test_spawn_consumes_no_world_rng_and_keeps_replay_bit_for_bit`, `test_market_nudge_never_beats_sleep_and_needs_coins` |
+| I8 | **Session isolation.** Each session's world is a clone of one pre-warmed template, bit-identical to a fresh engine from the seed; worlds share no state except the LLM ledger | `test_sessions.py` (`test_a_new_session_is_a_fresh_world_from_the_default_seed`, `test_sessions_are_isolated_over_http`) |
 
 **Defects found while proving these.** Writing the proofs surfaced three real
 bugs, now fixed and regression-tested:
@@ -126,6 +128,11 @@ The tick never awaits. It may only *request* cognition, on four triggers:
 
 Live calls are capped by `LLM_CALL_BUDGET` and `LLM_MAX_INFLIGHT`. Anything
 over a cap, and every failure, is served by the deterministic mock brain.
+Cooldowns and pending decisions belong to each world (they are checkpointed
+with it), while the Gemini client, both caps and the cost meter live in one
+process-wide `CognitionLedger` that every session's gatekeeper shares (§9), so
+the caps bound the whole deployment, not each visitor. Visitor nudges (§9) are
+not cognition and never reach the gatekeeper.
 
 **Metrics** (`GET /api/v1/metrics`, computed from `EngineStats` and the meter):
 
@@ -220,6 +227,8 @@ uv run python -m experiments.run_ablation      # → experiments/ablation_result
   latency decides which tick a reply is applied on, cooldowns are wall-clock,
   and quota or timeout failures fall back to mock. Live runs are for
   demonstration. Every quantitative claim in this repository is from mock mode.
+- **Benchmarks involve no visitor sessions.** The experiment scripts build engines directly, with
+  zero visitor residents and no nudges, so their trajectories are the ones reported above (I7).
 
 ## 8. Limitations of the stylized economy
 
@@ -240,3 +249,50 @@ uv run python -m experiments.run_ablation      # → experiments/ablation_result
   are not claimed to transfer to larger populations.
 - **No external validation.** Constants are hand-set for plausible dynamics
   and have not been fitted to empirical data.
+
+## 9. Interactive sandbox: sessions, visitors and nudges
+
+These features sit around the model; none of them changes the results above.
+
+**Session lifecycle** (`app/sessions.py`).
+
+1. A request names its world with `X-Session-Id` (or `?session_id=` for the SSE stream). Absent
+   means the shared `"default"` world; anything outside `[A-Za-z0-9_-]{1,64}` is a 400.
+2. **Create.** At startup the manager builds one template engine (the only full one-day warm-up,
+   ~1.3 s) and stores its world state as a *pristine* snapshot. A new session is a deep copy of the
+   template (~10 ms) with its own gatekeeper, at 1×, unpaused (I8). `reset()` restores the pristine
+   copy instead of warming up again.
+3. **Run.** A session world ticks only while its stream has a subscriber.
+4. **Evict / expire.** At most 25 worlds: when full, the least-recently-active world without a viewer
+   goes first (with every world watched, the oldest goes). A sweeper (every 30 s) drops worlds idle
+   for 10 minutes. A dropped world's streams receive `close`, so clients reconnect to a fresh world.
+5. **Spend.** All gatekeepers share one `CognitionLedger` (§4); each world's telemetry lists only its
+   own calls, and its savings report uses its own share of the spend.
+
+**Visitor residents** (`POST /api/v1/residents/spawn`).
+
+- Ids are `v01, v02, …`, never reused; founders `a01–a16` can't be recycled. At most 4 visitors per
+  world; the oldest moves out first.
+- A visitor gets a home in the Residential zone, an odd-checkerboard workplace in their role's zone,
+  temperament *cheerful* with greed 0.4, a 60c purse granted by the treasury, and an intention
+  deliberated at once for the current hour. Placement and vitals come from `zlib.crc32` of the id
+  (no RNG draws).
+- Moving out returns the whole wallet (any sign, unrounded) through `Economy.absorb_estate` and
+  removes every reference to the resident: trust scores, cheat memories (kept in step with their
+  expiry timers), bargaining history, bubbles, boycott and grace period. Money conservation (I3) holds
+  through spawn and recycle.
+- Each visitor's purse is added to the money-supply reference used by the demand law, so a
+  treasury-funded newcomer doesn't read as inflation. With zero visitors the reference is unchanged.
+
+**Nudges** (`POST /api/v1/residents/{id}/nudge`).
+
+| Action | Mechanism | Guards |
+|---|---|---|
+| `market` | `bdi.Context.nudge_market` adds `NUDGE_BONUS = 1.0` to *eat* (above work ≤ 0.9 and rest ≤ 0.95) and keeps the full market plan with bread in pocket. The engine re-deliberates immediately (or as soon as a conversation ends); BDI still chooses. Clears after one trade or 3 game hours | not in the sleep window; only if the resident can afford a loaf; counted as reconsideration reason `visitor_nudge`, never as cognition |
+| `rumor` | Reuses `_propagate_rumor` with the nearest awake resident within 4 tiles. A resident with nothing new for that listener passes on one of 6 fixed, name-free town rumors (created once each, never negative) | the listener's trust refusal rule (< −0.3) applies; the gossip pool bounds rumor growth |
+| `stimulus` | `Economy.grant(min(50, max(0, treasury)))` | never overdraws the treasury |
+
+Each resident can receive each nudge once per half game hour (30 ticks of game time, so a paused
+world can't be spammed); repeats get a 429. Nudges are external input like God Mode shocks: they
+never call an LLM and never draw from either RNG.
+

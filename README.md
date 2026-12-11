@@ -32,6 +32,10 @@ where words matter: two residents meeting, a betrayal at the market, a God
 Mode shock, or the town paper announcing a boycott. Every call is gated, budgeted and metered on screen. With
 `BRAIN_MODE=mock` the whole app runs offline at **$0**.
 
+Visitors don't just watch: each browser tab gets **its own isolated town**, can **move in as a new
+resident**, and can **nudge** residents to the market, into gossip, or a small stimulus, on desktop
+or in a zero-scroll **mobile app layout**. See [Visitor sandbox](#visitor-sandbox-your-own-town).
+
 ---
 
 ## Why a hybrid tick?
@@ -96,12 +100,12 @@ seller:
 ```
                     ┌──────────────────────────── backend (FastAPI, asyncio) ────────────────────────────┐
                     │                                                                                     │
- God Mode ─POST──▶  │  api/routes.py ──▶ WorldEngine (150 ms tick)                                        │
+ God Mode ─POST──▶  │  api/routes.py ─X-Session-Id─▶ SessionManager ─▶ WorldEngine ×N (150 ms tick)       │
  Controls ─POST──▶  │                     ├─ BDI cycle per agent ─────────┐                               │
                     │                     ├─ Repeated PD at the market    │ encounter / betrayal / shock  │
                     │                     ├─ MapGrid + A*                 └──────────▶ Cognitive Gatekeeper │
-                    │                     ├─ Economy (supply/demand,                   ├─ cooldowns         │
-                    │                     │   wages, tax, GDP, Gini)                   ├─ call budget       │
+                    │                     ├─ Economy (supply/demand,                   ├─ cooldowns (world) │
+                    │                     │   wages, tax, GDP, Gini)                   ├─ shared LLM ledger │
                     │                     ├─ trust · memories · rumors ◀─intent nudge─ ├─ mock brain        │
                     │                     ├─ boycott coalitions (hourly) ─news──────▶ └─ Gemini (async)    │
                     │                     └─ hourly checkpoint ──▶ Timeline (240 h ring buffer)            │
@@ -113,6 +117,7 @@ seller:
 
 | Component | Location | Responsibility |
 |---|---|---|
+| **Session Manager** | `backend/app/sessions.py` | One isolated `WorldEngine` per visitor session (`X-Session-Id` / `?session_id=`). Worlds are ~10 ms clones of one pre-warmed template, tick only while watched, max **25** (LRU), expire after **10 min** idle. All share one `CognitionLedger` (LLM budget + meter) |
 | **World Engine** | `backend/app/engine/simulation.py` | Async 150 ms tick. Needs, BDI execution, movement, work, bargaining, encounters, shocks, rumor spread. Runs a silent one-day **warm-up** so Day 1 opens at steady state |
 | **BDI Engine** | `backend/app/engine/bdi.py` | Perceive → appraise → reconsider → deliberate. Utility-scored options and committed plans |
 | **Game-Theory Bargaining** | `backend/app/engine/game_theory.py` | Payoff matrix, Tit-for-Tat with forgiveness, deterministic RNG stream, emergent **trade-boycott** verdicts |
@@ -120,13 +125,15 @@ seller:
 | **Trust Network Analytics** | `backend/app/engine/network.py` | Directed trust graph (16 nodes, edges −1…+1), betrayal flags, rumor cascade paths, polarization index, density |
 | **Deterministic Economy** | `backend/app/engine/economy.py` | Pricing law, easing and clamps, supply elasticity, price-indexed wages, tax and treasury, spoilage, ore exports, trailing 24 h GDP, Gini |
 | **Town Grid** | `backend/app/engine/map_grid.py` | 24×16 tiles, five named zones, weighted 4-connected A* with deterministic tie-breaking |
-| **Cognitive Gatekeeper** | `backend/app/brain/gatekeeper.py` | The only door to an LLM. Per-pair, per-agent and per-grievance cooldowns, in-flight cap, hard call budget, cost metering, per-call telemetry (latency, tokens, trigger, BDI nudge), "thinking" tracker, redacted error reporting, graceful fallback to mock |
+| **Cognitive Gatekeeper** | `backend/app/brain/gatekeeper.py` | The only door to an LLM. Per-pair, per-agent and per-grievance cooldowns (per world), a process-wide `CognitionLedger` (in-flight cap, hard call budget, cost metering shared by every session), per-call telemetry (latency, tokens, trigger, BDI nudge), "thinking" tracker, redacted error reporting, graceful fallback to mock |
 | **Mock Brain** | `backend/app/brain/mock_brain.py` | Personality × situation templates (chatter, gossip, complaints, accusations, shock reactions) selected by CRC32 |
 | **Gemini Brain** | `backend/app/brain/gemini_brain.py` | `google-genai` structured output on Gemini 3.5 (`thinking_level=minimal`), fast/smart model routing, token accounting |
-| **Memory Store** | `AgentState.memories` + `bdi.beliefs` | Bounded episodic memory (12 items), trust graph, known cheats (forgotten after 2 days), rumors with hop-by-hop spread history. In-memory only (disk persistence is Phase 4) |
+| **Memory Store** | `AgentState.memories` + `bdi.beliefs` | Bounded episodic memory (12 items), trust graph, known cheats (forgotten after 2 days), rumors with hop-by-hop spread history. In-memory only (disk persistence is Phase 5) |
 | **SSE Streamer** | `backend/app/api/routes.py` | `snapshot` on connect or reset, then a compact `delta` each tick carrying new chats, trades and particle effects |
 | **Interactive 2D Town Canvas** | `frontend/src/components/TownCanvas.tsx` | Earth-toned vector town: swaying wheat, sparkling ore veins, striped stalls, fountain ripples, glowing windows at night. Bobbing avatars, selection aura, particle bursts, spring-in comic bubbles, **⛔ BOYCOTT** badges over shunned merchants, frozen historical frames while scrubbing |
-| **Editorial Dashboard** | `frontend/src/app/page.tsx` | Two editorial themes: **Obsidian & Espresso** (dark) and **Warm Alabaster** (light). Interactive topographic / Bauhaus backdrop, HUD with LLM meter, error chip and **Neural Telemetry** popover, **Time-Travel scrubber**, God Mode dock, and four tabs: Town Pulse, BDI Inspector, Economy, **Network** (trust graph) |
+| **Editorial Dashboard** | `frontend/src/app/page.tsx` | Two themes: **Deep Obsidian** (dark) and **Crisp Porcelain** (light). Interactive topographic / Bauhaus backdrop, HUD with LLM meter, error chip and **Neural Telemetry** popover, **Time-Travel scrubber**, God Mode dock, and four tabs: Town Pulse, BDI Inspector, Economy, **Network** (trust graph), with KPI cards and framed panels |
+| **Visitor onboarding** | `frontend/src/components/WelcomeModal.tsx` | "Enter EchoVerse": name + role, 1.2 s logo reveal, camera follows the new resident. Pings `/health` while you type to wake a sleeping host |
+| **Mobile App Shell** | `frontend/src/components/MobileShell.tsx` | Below 768 px: a zero-scroll `100dvh` layout with a one-row HUD, the map in the top 46%, thumb pills and a 4-tab workspace. The desktop tree is untouched |
 
 ### The cognition contract
 
@@ -145,6 +152,83 @@ balances. Gemini receives a field-identical wire twin (`AgentDecisionWire`)
 as `response_schema`, because the Developer API rejects the
 `additionalProperties` key that `extra="forbid"` emits. Every reply is then
 re-validated against the strict model.
+
+## Visitor sandbox: your own town
+
+Everything above is shared by design; who it is shared *with* is not. Each browser tab is its own
+**session** with its own world, and a visitor can live in it.
+
+### Per-session isolated worlds (`X-Session-Id` / `?session_id=`)
+
+- The frontend creates a random session id per tab (`sessionStorage`), sends it as `X-Session-Id` on
+  every REST call and as `?session_id=` on the SSE stream (EventSource can't send headers). Requests
+  without one use the shared `"default"` world. Malformed ids get a 400.
+- Each new session gets a **fresh town from the default seed at 1×**: a ~10 ms deep copy of one
+  pre-warmed template, bit-identical to a normal cold start (a test checks this), instead of a 1.3 s
+  blocking warm-up. **Reset** restores that pristine copy.
+- One visitor's speed, pause, residents, God Mode and time travel never touch anyone else's town.
+- Memory and CPU stay bounded: a world **only ticks while someone is watching** its stream, at most
+  **25** worlds live at once (least-recently-active evicted first, unwatched ones before watched ones),
+  and any world idle for **10 minutes** expires. Viewers of a removed world are told to reconnect and
+  get a fresh one.
+- The **LLM budget is not per session**: `LLM_CALL_BUDGET`, `LLM_MAX_INFLIGHT` and the cost meter
+  live in one process-wide `CognitionLedger`, so public traffic can't exceed your API limits.
+- Determinism is per world: with the mock brain each world replays bit-for-bit like before. Live
+  Gemini stays stochastic.
+
+### Move in: visitor onboarding (`POST /api/v1/residents/spawn`)
+
+On first visit, **Enter EchoVerse** asks for a name and a trade (farmer, miner, merchant, guard,
+journalist). The backend sanitizes the name (letters, digits, spaces and `' . -`, at most **20**
+characters; blank → a town name; duplicates get a number) and owns everything else: a home in the
+Residential zone, a workplace, balanced traits (cheerful, greed 0.4) and a BDI intention chosen
+**immediately** for the current hour. After a 1.2 s logo reveal the camera is already following them.
+**Skip & spectate** just watches.
+
+- **Money stays closed-system:** the standard **60c** purse is a treasury grant (`Economy.grant`).
+- **Cap:** at most **4** visitor residents per world. The oldest moves out first (the 16 founders
+  never do). Their whole wallet returns to the treasury through `Economy.absorb_estate`, and every
+  reference to them (trust, cheat memories, trade history, boycott) is dropped. So
+  `Σ wallets + treasury − exports` stays constant (`test_spawning_and_recycling_conserve_money…`).
+- **Prices don't read newcomers as inflation:** each visitor's purse is added to the money-supply
+  reference. With no visitors the simulation is exactly the old one.
+- Spawning takes no draws from either RNG (placement and vitals come from `zlib.crc32`).
+
+### Resident nudges (`POST /api/v1/residents/{id}/nudge`)
+
+Pills in the Inspector (for your residents, or anyone while following) let you poke the BDI mind
+without ever touching an intention directly:
+
+| Action | What the engine does |
+|---|---|
+| `market` | Adds `NUDGE_BONUS` (**+1.0**) to the *eat* option, beating any waking option, with the full `walk_market → trade → eat` plan even with bread in pocket. BDI still decides, **re-deliberates on the spot**, and the nudge clears after one trade (or 3 game hours). Never during the sleep window ("*name* is asleep until morning.") and only if they can afford bread |
+| `rumor` | Whispers to the **nearest awake resident within 4 tiles** through the existing rumor cascade (reach, hops, headlines). With nothing new to say, they pass on one of **6** fixed, harmless town rumors that name nobody, so it can't be used to damage anyone's trust and can't grow without bound |
+| `stimulus` | **+50c** from the treasury, **clamped to what the treasury holds** (never overdraws it) |
+
+- **Cooldown:** one applied nudge per resident and action per **half a game hour** (429 otherwise).
+  It's counted in game time, so a paused world can't be spammed.
+- Nudges are external input like God Mode: no LLM call, no RNG draws, counted as `visitor_nudge` (not
+  cognition) in the metrics. The reply carries the updated resident, so the Inspector shows the new
+  intention at once.
+- **Your Resident's Story:** 4-second toasts at the bottom-left of the map narrate *your* resident's
+  trades (bought, sold, gouged, short-changed, no deal), rumors heard or spread, nudge results, and
+  moving out.
+- **Town Snapshot:** the 📷 button in the HUD downloads the live map as `echoverse-snapshot.png`.
+
+### Mobile app layout (`MobileShell.tsx`)
+
+Below **768 px** the page renders an app-like shell instead of the desktop tree (which is unchanged):
+
+- the page never scrolls (`h-dvh`); only the active tab does;
+- a one-row HUD: mark, play/pause, speed pill, the **always-visible LLM meter**, and a `⋯` drawer
+  (theme, snapshot, time travel, scenarios, brain status, reset);
+- the map in the top **46%** with thumb pills: Follow (top-right) and X-Ray (bottom-right). The
+  bottom-left is kept clear for story toasts;
+- a 4-tab workspace: **Inspector | Feed | Network | Sandbox**. **Tapping any resident switches to the
+  Inspector**, so their spotlight (intention, role, wallet, hunger) and nudge pills are on screen with
+  no scrolling;
+- finger-sized tap targets on the canvas (~22 px), DPR re-read on resize, and speech bubbles that
+  scale down on small maps.
 
 ## Quickstart
 
@@ -178,8 +262,9 @@ pair meets WCAG AA (4.5:1).
 **The EchoVerse Gazette:** a breaking-news banner drops over the map when a
 trade boycott begins, bread inflation crosses **+80%** (it re-arms below +50%,
 so it can't spam), or a rumor reaches **5** residents. Headlines come from
-deterministic templates at $0. **Inspect →** jumps to the merchant, the
-Economy tab or the gossip graph.
+deterministic templates at $0. **Inspect →** selects and follows the story's
+resident (or opens the Economy tab / gossip graph when it names nobody) and
+closes the banner; **Dismiss** closes it.
 
 **Spectator mode:** in the Inspector, **◎ Follow** locks a zoomed camera onto
 the resident and spotlights them with a pulsing ring. **◀ Prev / Next ▶**
@@ -224,7 +309,8 @@ GEMINI_MODEL_SMART=gemini-3.5-flash-lite  # God Mode shock reactions (3.5-flash 
 LLM_CALL_BUDGET=300                       # hard ceiling; beyond it → mock
 ```
 
-The HUD meter (`Calls: X/300 | Est. Cost: $0.0000`) is computed from the token
+The HUD meter (`Calls: X/300 | Est. Cost: $0.0000`) is process-wide (every visitor session draws on
+the same budget). It is computed from the token
 usage Gemini reports and the per-model prices in `app/config.py`
 (`PRICE_*` env vars override them). "Fast" prices apply to calls on
 `GEMINI_MODEL_FAST`, "smart" prices to any other model, so a smart tier routed
@@ -250,7 +336,7 @@ Telemetry**:
 ### Tests & build
 
 ```bash
-cd backend  && uv run pytest        # 236 tests incl. the bit-for-bit replay proof and state invariants
+cd backend  && uv run pytest        # 269 tests incl. the replay proof, state invariants, sessions and visitors
 cd backend  && uv run python -m experiments.run_benchmark   # 120 runs: 30 paired seeds × 4 scenarios (~1.5 min, 16 cores)
 cd backend  && uv run python -m experiments.run_ablation    # 60 runs: 15 seeds × 4 ablation configs
 cd frontend && npm run build        # type-checks and builds the dashboard
@@ -258,13 +344,16 @@ cd frontend && npm run build        # type-checks and builds the dashboard
 
 ## API
 
+Every endpoint acts on the caller's world: send `X-Session-Id: <1–64 of A–Z a–z 0–9 _ ->` (or
+`?session_id=`); without it you get the shared `"default"` world.
+
 | Method | Path | Body / notes |
 |---|---|---|
-| `GET` | `/health` | status, effective brain mode, tick |
+| `GET` | `/health` | status, effective brain mode, tick, stream subscribers, active `sessions`. Also creates the caller's world (the welcome screen uses it as a wake-up ping) |
 | `GET` | `/api/v1/map` | `TownMap`: tiles, zones, homes |
 | `GET` | `/api/v1/world` | full `WorldSnapshot` (agents with BDI stacks, chats, trades, history) |
 | `GET` | `/api/v1/agents/{id}` | full `AgentState`: `bdi.beliefs / desires / intention`, memories, inventory |
-| `GET` | `/api/v1/stream` | SSE: `snapshot`, then a `delta` per tick (`new_conversations`, `new_trades`, `effects`, …) |
+| `GET` | `/api/v1/stream` | SSE: `snapshot`, then a `delta` per tick (`new_conversations`, `new_trades`, `effects`, …). Pass `?session_id=`. The stream ends when its world is evicted; reconnect for a fresh one |
 | `POST` | `/api/v1/god-mode` | `{"type": "DROUGHT" \| "GOLD_RUSH" \| "TAX_HIKE" \| "STIMULUS" \| "CUSTOM_RUMOR", "magnitude"?, "message"?, "target_agent_id"?}` |
 | `POST` | `/api/v1/control` | `{"action": "pause" \| "resume" \| "reset" \| "speed", "speed"?: 0.25–8}` |
 | `GET` | `/api/v1/history` | `HistoryTimeline`: hourly checkpoint frames (≤240) plus event markers (shock / betrayal / boycott / fork) |
@@ -276,6 +365,8 @@ cd frontend && npm run build        # type-checks and builds the dashboard
 | `GET` | `/api/v1/agents/{id}/trace` | `BDITrace`: beliefs and belief error, desires, every candidate plan with its utility (nudges flagged), the committed intention, why/when it last reconsidered, recent intention switches |
 | `GET` | `/api/v1/metrics` | `ScientificMetrics`: R_avoid, fallback rate (live), intention-nudge and completion rates, mean belief error, food deprivation, trade success |
 | `GET` | `/api/v1/agents/{id}/xray` | `XRayView`: live A\* route, explored and frontier tiles, path cost, intention, BDI option utilities |
+| `POST` | `/api/v1/residents/spawn` | `{"name": str ≤64 (sanitized to ≤20), "role": "farmer" \| "miner" \| "merchant" \| "guard" \| "journalist"}` → `SpawnAck`: the new `agent`, `recycled_id` (oldest visitor moved out at the cap of 4), `visitors`, `max_visitors`. Clients get a fresh `snapshot` |
+| `POST` | `/api/v1/residents/{id}/nudge` | `{"action": "market" \| "rumor" \| "stimulus"}` → `NudgeAck`: `applied`, a human `message`, `target_id` (rumor), `amount` (stimulus), `wallet`, `treasury`, and the updated `agent`. 404 unknown resident, 429 during the half-game-hour cooldown |
 | `POST` | `/api/v1/scenarios/{name}` | `bread_cartel` \| `drought_fork`: deterministic setup for a guided showcase. Returns the steps and the fork checkpoint |
 
 ### God Mode shocks
@@ -436,6 +527,7 @@ Effects are paired against D, the shipped model.
 | **3** | Time Travel, Coalitions & Editorial UI: hourly checkpoints with scrub & fork, emergent trade boycotts, trust-network analytics, neural telemetry, Gemini 3.5 migration, Obsidian/Alabaster themes | ✅ Done |
 | **3.5** | Spectator & Science: The EchoVerse Gazette, Follow mode, Sandbox Tuning, vivid high-contrast palettes, reproducible multi-seed benchmark | ✅ Done |
 | **4** | Scientific Rigor: bit-for-bit replay proof, state invariants (money conservation), 30-seed paired benchmark, cognitive ablation, BDI trace API, [technical report](docs/TECHNICAL_REPORT.md) | ✅ Done |
+| **4.5** | Visitor Sandbox: per-session isolated worlds with a shared LLM ledger, "Enter EchoVerse" onboarding, resident nudges, story toasts, town snapshot, zero-scroll mobile app layout | ✅ Done |
 | **5** | Persistent Memory: SQLite event log, save/load worlds, memory summarisation | ⏳ Planned |
 
 The full checklist is in [`docs/ROADMAP.md`](docs/ROADMAP.md). Engineering
