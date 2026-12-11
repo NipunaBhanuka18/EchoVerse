@@ -25,8 +25,8 @@ def client() -> TestClient:
 
 def test_spawn_endpoint_creates_a_resident_in_the_residential_zone():
     with client() as c:
-        engine = c.app.state.engine  # type: ignore[attr-defined]
         r = c.post("/api/v1/residents/spawn", json={"name": "  Ada   Lovelace  ", "role": "miner"})
+        engine = c.app.state.sessions.peek()  # type: ignore[attr-defined]
         assert r.status_code == 200
         ack = r.json()
         a = ack["agent"]
@@ -263,3 +263,28 @@ def test_nudge_endpoint_contract():
         # One stimulus per resident per half game-hour, so clicks can't drain the treasury.
         assert c.post(f"/api/v1/residents/{v['id']}/nudge", json={"action": "stimulus"}).status_code == 429
         assert c.post("/api/v1/residents/a01/nudge", json={"action": "stimulus"}).status_code == 200
+
+
+def test_spawned_resident_has_an_intention_immediately(clock):
+    e = make_engine(clock, seed=21)
+    v, _ = e.spawn_visitor("Day One", AgentRole.FARMER)  # 06:00: wake window, before shift
+    assert v.bdi.intention is not None and v.bdi.intention.status == "active"
+    assert e.rt[v.id].last_reason == "no_intention" and e.rt[v.id].decisions
+    run(e, clock, (23 - 6) * H)  # night: a newcomer heads to bed, not "Deciding what to do…"
+    night, _ = e.spawn_visitor("Night Owl", AgentRole.MINER)
+    assert night.bdi.intention is not None and night.bdi.intention.goal.value == "sleep"
+
+
+def test_market_nudge_updates_the_intention_immediately_and_reports_sleep(clock):
+    e = make_engine(clock, seed=22)
+    v, _ = e.spawn_visitor("Quick Quinn", AgentRole.GUARD)
+    assert v.bdi.intention is not None and v.bdi.intention.goal.value != "eat"
+    ack = e.nudge(v.id, "market")
+    assert ack.applied
+    # No tick in between: the intention already changed, and the ack carries it to the UI.
+    assert v.bdi.intention.goal.value == "eat" and v.bdi.intention.plan == ["walk_market", "trade", "eat"]
+    assert ack.agent.bdi.intention is not None and ack.agent.bdi.intention.goal.value == "eat"
+    assert e.rt[v.id].last_reason == "visitor_nudge"
+    run(e, clock, (23 - 6) * H - e.tick)
+    ack = e.nudge(v.id, "market")
+    assert not ack.applied and ack.message == "Quick is asleep until morning."

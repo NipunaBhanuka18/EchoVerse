@@ -10,9 +10,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
-from app.brain.gatekeeper import CognitiveGatekeeper
 from app.config import Settings, get_settings
-from app.engine.simulation import WorldEngine
+from app.sessions import SessionManager
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -22,21 +21,14 @@ def create_app(settings: Settings | None = None, *, autostart: bool = True) -> F
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        gatekeeper = CognitiveGatekeeper(settings)
-        engine = WorldEngine(
-            gatekeeper,
-            seed=settings.sim_seed,
-            tick_interval_ms=settings.tick_interval_ms,
-            warmup_ticks=settings.warmup_ticks,
-        )
-        app.state.engine = engine
-        if autostart:
-            await engine.start()
+        # One isolated world per visitor session, all sharing one LLM budget (app/sessions.py).
+        sessions = SessionManager(settings, autostart=autostart)
+        await sessions.start()  # the one-off warm-up: every session world is a clone of it
+        app.state.sessions = sessions
         try:
             yield
         finally:
-            await engine.stop()
-            await gatekeeper.aclose()
+            await sessions.aclose()
 
     app = FastAPI(
         title="EchoVerse-Sim",

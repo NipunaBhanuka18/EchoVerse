@@ -408,6 +408,8 @@ export interface NudgeAck {
   amount: number;
   wallet: number;
   treasury: number;
+  /** The resident right after the nudge (intention already re-decided). */
+  agent: AgentState;
 }
 
 // ── Explainability & scientific metrics (no UI; for API consumers) ─────────────

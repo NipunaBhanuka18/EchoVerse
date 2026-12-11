@@ -50,45 +50,93 @@ def _redact(msg: str) -> str:
     return _SECRETS.sub(lambda m: (m.group(1) or "") + "<redacted>", msg)[:240]
 
 
-class CognitiveGatekeeper:
-    def __init__(
-        self,
-        settings: Settings,
-        clock: Callable[[], float] = time.monotonic,
-        gemini: object | None = None,
-    ) -> None:
-        self.settings = settings
-        self._clock = clock
-        self._pair_last: dict[tuple[str, str], float] = {}
-        self._agent_last: dict[str, float] = {}
-        self._results: list[CognitionResult] = []
-        self._tasks: set[asyncio.Task[None]] = set()
-        self._thinking: dict[asyncio.Task[None], str] = {}
+class CognitionLedger:
+    """Process-wide LLM spend: the Gemini client, the lifetime call budget, the in-flight cap
+    and the meter. Every per-session world's gatekeeper shares one ledger, so public traffic
+    across many isolated worlds can never exceed `LLM_CALL_BUDGET` / `LLM_MAX_INFLIGHT`."""
 
+    def __init__(self, settings: Settings, gemini: object | None = None) -> None:
+        self.settings = settings
         self.fallback_reason: str | None = None
         self.last_error: str | None = None
-        self._gemini = gemini
-        if settings.brain_mode == "gemini" and self._gemini is None:
+        self.gemini = gemini
+        if settings.brain_mode == "gemini" and self.gemini is None:
             if not settings.gemini_api_key:
                 self.fallback_reason = "GEMINI_API_KEY not set — running mock brain"
                 log.warning(self.fallback_reason)
             else:
                 from app.brain.gemini_brain import GeminiBrain
 
-                self._gemini = GeminiBrain(settings.gemini_api_key, settings.llm_timeout_s)
-
-        # Meter (survives world resets: real money spent stays spent).
+                self.gemini = GeminiBrain(settings.gemini_api_key, settings.llm_timeout_s)
+        # Meter (survives world resets and sessions: real money spent stays spent).
         self.llm_calls = 0
         self.llm_errors = 0
-        self.mock_decisions = 0
         self.prompt_tokens = 0
         self.output_tokens = 0
         self.cost_usd = 0.0
-        self.gated_cooldown = 0
         self.gated_budget = 0
         self.gated_inflight = 0
-        self._call_log: deque[LLMCallRecord] = deque(maxlen=MAX_CALL_RECORDS)
-        self._call_seq = 0
+        self.tasks: set[asyncio.Task[None]] = set()  # in flight, across every session
+        # (owner gatekeeper id, record): each world's telemetry lists only its own calls.
+        self.call_log: deque[tuple[int, LLMCallRecord]] = deque(maxlen=MAX_CALL_RECORDS * 4)
+        self.call_seq = 0
+
+    async def aclose(self) -> None:
+        for t in list(self.tasks):
+            t.cancel()
+        if self.tasks:
+            await asyncio.gather(*self.tasks, return_exceptions=True)
+        if self.gemini is not None and hasattr(self.gemini, "aclose"):
+            await self.gemini.aclose()  # type: ignore[union-attr]
+
+
+class CognitiveGatekeeper:
+    def __init__(
+        self,
+        settings: Settings,
+        clock: Callable[[], float] = time.monotonic,
+        gemini: object | None = None,
+        ledger: CognitionLedger | None = None,
+    ) -> None:
+        self.settings = settings
+        self._clock = clock
+        self._pair_last: dict[tuple[str, str], float] = {}
+        self._agent_last: dict[str, float] = {}
+        self._results: list[CognitionResult] = []
+        self._tasks: set[asyncio.Task[None]] = set()  # this world's calls in flight
+        self._thinking: dict[asyncio.Task[None], str] = {}
+        # A standalone gatekeeper owns its ledger; session worlds share the manager's.
+        self._owns_ledger = ledger is None
+        self.ledger = ledger if ledger is not None else CognitionLedger(settings, gemini)
+        self.mock_decisions = 0
+        self.gated_cooldown = 0
+        self.own_calls = 0  # this world's share of the shared spend (for its savings report)
+        self.own_cost = 0.0
+
+    # The shared meter, read through the gatekeeper (kept for callers and tests).
+    @property
+    def llm_calls(self) -> int:
+        return self.ledger.llm_calls
+
+    @property
+    def llm_errors(self) -> int:
+        return self.ledger.llm_errors
+
+    @property
+    def cost_usd(self) -> float:
+        return self.ledger.cost_usd
+
+    @property
+    def last_error(self) -> str | None:
+        return self.ledger.last_error
+
+    @property
+    def fallback_reason(self) -> str | None:
+        return self.ledger.fallback_reason
+
+    @property
+    def _gemini(self) -> object | None:
+        return self.ledger.gemini
 
     # ── Gating ───────────────────────────────────────────────────────────────
     @property
@@ -158,21 +206,24 @@ class CognitiveGatekeeper:
         if not self.live:
             self._resolve_mock(situation)
             return
-        if self.llm_calls + len(self._tasks) >= self.settings.llm_call_budget:
-            self.gated_budget += 1
+        led = self.ledger
+        if led.llm_calls + len(led.tasks) >= self.settings.llm_call_budget:
+            led.gated_budget += 1
             self._resolve_mock(situation)
             return
-        if len(self._tasks) >= self.settings.llm_max_inflight:
-            self.gated_inflight += 1
+        if len(led.tasks) >= self.settings.llm_max_inflight:
+            led.gated_inflight += 1
             self._resolve_mock(situation)
             return
         task = asyncio.get_running_loop().create_task(self._resolve_llm(situation, smart))
         self._tasks.add(task)
+        led.tasks.add(task)
         self._thinking[task] = situation.speaker_id
         task.add_done_callback(self._forget_task)
 
     def _forget_task(self, task: asyncio.Task[None]) -> None:
         self._tasks.discard(task)
+        self.ledger.tasks.discard(task)
         self._thinking.pop(task, None)
 
     def _resolve_mock(self, s: Situation) -> None:
@@ -186,19 +237,24 @@ class CognitiveGatekeeper:
         try:
             reply = await self._gemini.decide(s, model)  # type: ignore[union-attr]
         except Exception as exc:  # network, quota, schema violation…
-            self.llm_errors += 1
-            self.llm_calls += 1  # a failed call may still be billed; count it against budget
-            self.last_error = _redact(f"{type(exc).__name__}: {exc}")
-            log.warning("Gemini call failed (%s); using mock decision", self.last_error)
-            self._log_call(s, model, smart, started, error=self.last_error)
+            led = self.ledger
+            led.llm_errors += 1
+            led.llm_calls += 1  # a failed call may still be billed; count it against budget
+            self.own_calls += 1
+            led.last_error = _redact(f"{type(exc).__name__}: {exc}")
+            log.warning("Gemini call failed (%s); using mock decision", led.last_error)
+            self._log_call(s, model, smart, started, error=led.last_error)
             self._resolve_mock(s)
             return
-        self.llm_calls += 1
-        self.prompt_tokens += reply.prompt_tokens
-        self.output_tokens += reply.output_tokens
+        led = self.ledger
+        led.llm_calls += 1
+        self.own_calls += 1
+        led.prompt_tokens += reply.prompt_tokens
+        led.output_tokens += reply.output_tokens
         p_in, p_out = cfg.price_for(model)
         cost = (reply.prompt_tokens * p_in + reply.output_tokens * p_out) / 1_000_000
-        self.cost_usd += cost
+        led.cost_usd += cost
+        self.own_cost += cost
         self._log_call(s, model, smart, started, reply=reply, cost=cost)
         self._results.append(
             CognitionResult(situation=s, decision=reply.decision, source="gemini", model=model)
@@ -206,10 +262,10 @@ class CognitiveGatekeeper:
 
     def _log_call(self, s: Situation, model: str, smart: bool, started: float, *,
                   reply: object | None = None, cost: float = 0.0, error: str | None = None) -> None:
-        self._call_seq += 1
+        self.ledger.call_seq += 1
         d = getattr(reply, "decision", None)
-        self._call_log.append(LLMCallRecord(
-            id=self._call_seq, tick=s.tick, day=s.day, hour=s.hour, trigger=s.kind,
+        self.ledger.call_log.append((id(self), LLMCallRecord(
+            id=self.ledger.call_seq, tick=s.tick, day=s.day, hour=s.hour, trigger=s.kind,
             speaker_id=s.speaker_id, speaker_name=s.speaker_name, partner_name=s.partner_name,
             model=model, tier="smart" if smart else "fast", status="error" if error else "ok",
             latency_ms=round(max(0.0, self._clock() - started) * 1000, 1),
@@ -218,7 +274,7 @@ class CognitiveGatekeeper:
             action=d.action if d else None, trust_delta=d.trust_delta if d else None,
             nudged_goal=OVERRIDE_GOAL.get(d.action) if d else None,
             error=error,
-        ))
+        )))
 
     def drain(self) -> list[CognitionResult]:
         out, self._results = self._results, []
@@ -226,25 +282,27 @@ class CognitiveGatekeeper:
 
     # ── Telemetry / lifecycle ────────────────────────────────────────────────
     def meter(self) -> CognitionMeter:
+        """The shared spend (budget is process-wide) plus this world's own activity."""
         cfg = self.settings
+        led = self.ledger
         return CognitionMeter(
             brain_mode=cfg.brain_mode,
             effective_mode="gemini" if self.live else "mock",
             fallback_reason=self.fallback_reason,
             model_fast=cfg.gemini_model_fast,
             model_smart=cfg.gemini_model_smart,
-            llm_calls_count=self.llm_calls,
-            llm_errors=self.llm_errors,
+            llm_calls_count=led.llm_calls,
+            llm_errors=led.llm_errors,
             mock_decisions_count=self.mock_decisions,
-            prompt_tokens=self.prompt_tokens,
-            output_tokens=self.output_tokens,
-            estimated_cost_usd=round(self.cost_usd, 6),
+            prompt_tokens=led.prompt_tokens,
+            output_tokens=led.output_tokens,
+            estimated_cost_usd=round(led.cost_usd, 6),
             call_budget=cfg.llm_call_budget,
-            calls_remaining=max(0, cfg.llm_call_budget - self.llm_calls),
-            inflight=len(self._tasks),
+            calls_remaining=max(0, cfg.llm_call_budget - led.llm_calls),
+            inflight=len(led.tasks),
             gated_by_cooldown=self.gated_cooldown,
-            gated_by_budget=self.gated_budget,
-            gated_by_inflight=self.gated_inflight,
+            gated_by_budget=led.gated_budget,
+            gated_by_inflight=led.gated_inflight,
             thinking=sorted(set(self._thinking.values())),
             last_error=self.last_error,
         )
@@ -253,30 +311,32 @@ class CognitiveGatekeeper:
         """What a naive loop (one LLM call per agent per tick) would have cost."""
         cfg = self.settings
         naive_calls = engine_ticks * agents
-        if self.llm_calls and self.cost_usd > 0:
-            per_call, basis = self.cost_usd / self.llm_calls, "measured"
+        if self.own_calls and self.own_cost > 0:
+            per_call, basis = self.own_cost / self.own_calls, "measured"
         else:
             p_in, p_out = cfg.price_for(cfg.gemini_model_fast)
             per_call = (REFERENCE_PROMPT_TOKENS * p_in + REFERENCE_OUTPUT_TOKENS * p_out) / 1_000_000
             basis = "reference"
         naive_cost = naive_calls * per_call
-        requests = self.llm_calls + self.mock_decisions
+        requests = self.own_calls + self.mock_decisions
         return CostComparison(
             engine_ticks=engine_ticks, agents=agents, naive_calls=naive_calls,
             naive_cost_usd=round(naive_cost, 4), per_call_usd=round(per_call, 7), per_call_basis=basis,  # type: ignore[arg-type]
-            cognition_requests=requests, live_calls=self.llm_calls, actual_cost_usd=round(self.cost_usd, 6),
+            cognition_requests=requests, live_calls=self.own_calls, actual_cost_usd=round(self.own_cost, 6),
             calls_avoided_pct=round(100 * (1 - requests / naive_calls), 3) if naive_calls else 100.0,
-            cost_saved_pct=round(100 * (1 - self.cost_usd / naive_cost), 3) if naive_cost else 100.0,
+            cost_saved_pct=round(100 * (1 - self.own_cost / naive_cost), 3) if naive_cost else 100.0,
         )
 
     def telemetry(self, engine_ticks: int = 0, agents: int = 0) -> TelemetryReport:
-        return TelemetryReport(meter=self.meter(), calls=list(reversed(self._call_log)),
+        mine = [rec for owner, rec in self.ledger.call_log if owner == id(self)][-MAX_CALL_RECORDS:]
+        return TelemetryReport(meter=self.meter(), calls=list(reversed(mine)),
                                savings=self.savings(engine_ticks, agents))
 
     async def aclose(self) -> None:
+        """Cancel this world's calls. The shared Gemini client closes with its ledger."""
         for t in list(self._tasks):
             t.cancel()
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
-        if self._gemini is not None and hasattr(self._gemini, "aclose"):
-            await self._gemini.aclose()  # type: ignore[union-attr]
+        if self._owns_ledger:
+            await self.ledger.aclose()

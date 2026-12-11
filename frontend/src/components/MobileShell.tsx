@@ -24,7 +24,7 @@ import type { ConnectionState, MotionFrames } from "@/hooks/useWorldStream";
 import { api } from "@/lib/api";
 import { exportTownSnapshot } from "@/lib/snapshot";
 import { GOAL_META, ROLE_COLOR, ROLE_GLYPH, STEP_LABEL, fmtClock } from "@/lib/theme";
-import type { AgentState, Effect, NudgeAction, TownMap, WorldSnapshot, XRayView } from "@/lib/types";
+import type { AgentState, Effect, Headline, NudgeAction, TownMap, WorldSnapshot, XRayView } from "@/lib/types";
 
 export type MobileTab = "inspector" | "feed" | "network" | "sandbox";
 
@@ -48,6 +48,9 @@ interface Props {
   travel: ReturnType<typeof useTimeTravel>;
   scenario: ReturnType<typeof useScenario>;
   gazette: ReturnType<typeof useGazette>;
+  /** Spotlights + follows the headline's resident and dismisses it; returns the headline. */
+  onInspectHeadline: () => Headline | undefined;
+  inspectorRefresh: number;
   toasts: StoryToast[];
   onNudge: (id: string, action: NudgeAction) => Promise<void>;
   residentId: string | null;
@@ -168,25 +171,32 @@ export default function MobileShell(p: Props) {
           <StoryToasts toasts={past ? [] : p.toasts} narrow />
         </div>
 
-        {/* Gazette: compact breaking-news strip */}
+        {/* Gazette: compact breaking-news strip (above every map pill) */}
         {p.gazette.headline && !past && (
-          <div role="alert" className="pop-in absolute inset-x-3 top-14 z-20 rounded-xl border border-line bg-surface-solid p-2.5 shadow-[var(--shadow)]">
+          <div role="alert" className="pop-in absolute inset-x-3 top-14 z-30 rounded-xl border border-line bg-surface-solid p-2.5 shadow-[var(--shadow)]">
             <div className="eyebrow !text-[9px]">The EchoVerse Gazette · breaking</div>
             <p className="font-display mt-0.5 line-clamp-2 text-[14px] font-bold uppercase leading-tight text-ink">{p.gazette.headline.headline}</p>
             <div className="mt-1.5 flex justify-end gap-1.5">
-              <button onClick={p.gazette.dismiss} className="rounded-lg bg-surface-2 px-2.5 py-1 text-[11px] font-bold text-ink ring-1 ring-line">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.gazette.dismiss();
+                }}
+                className="min-h-9 rounded-lg bg-surface-2 px-3 text-[12px] font-bold text-ink ring-1 ring-line active:scale-95"
+              >
                 Dismiss
               </button>
               <button
-                onClick={() => {
-                  const h = p.gazette.headline!;
-                  if (h.subject_id) select(h.subject_id);
-                  else setTab("network");
-                  p.gazette.dismiss();
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const h = p.onInspectHeadline(); // selects + follows the subject, dismisses the banner
+                  if (h) setTab(h.subject_id ? "inspector" : h.kind === "inflation" ? "sandbox" : "network");
                 }}
-                className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-bold text-bg"
+                className="min-h-9 rounded-lg bg-ink px-3 text-[12px] font-bold text-bg active:scale-95"
               >
-                Inspect
+                Inspect →
               </button>
             </div>
           </div>
@@ -244,6 +254,7 @@ export default function MobileShell(p: Props) {
                   following={p.following}
                   onFollow={() => p.setFollow(!p.following)}
                   onStep={() => {}}
+                  refreshKey={p.inspectorRefresh}
                 />
               </div>
             ) : (

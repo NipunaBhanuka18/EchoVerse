@@ -22,6 +22,11 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
   (LLM calls) is started with `asyncio.create_task` by the gatekeeper. Its results are collected
   by `gatekeeper.drain()` on a later tick.
 - Background tasks must be tracked and cancelled on shutdown (see `CognitiveGatekeeper.aclose`).
+- **One isolated world per visitor session** (`app/sessions.py`): routes resolve their engine from the
+  `X-Session-Id` header (or `?session_id=` for the SSE stream; `"default"` when absent). Worlds are deep
+  copies of one pre-warmed template (never re-run the 1.3 s warm-up per session; `reset()` restores the
+  pristine copy), tick only while their stream has a viewer, are capped at `MAX_SESSIONS` (LRU, unwatched
+  first) and expire after `IDLE_TTL_S` idle. Evicted worlds send `close` to their streams.
 
 ## 2. Strict Pydantic v2 at every boundary
 
@@ -54,7 +59,8 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - The silent warm-up pre-roll must never reach cognition (`WorldEngine._warming` guards it).
 - Failures must be visible: the HUD error chip shows `llm_errors` and the redacted `last_error`.
   Never log or stream unredacted exception text that could contain a key.
-- Hard limits: `LLM_CALL_BUDGET` (lifetime calls per process) and `LLM_MAX_INFLIGHT`. When either
+- Hard limits: `LLM_CALL_BUDGET` (lifetime calls per process) and `LLM_MAX_INFLIGHT`, both held by the one
+  `CognitionLedger` that every session's gatekeeper shares (the HUD meter is process-wide). When either
   is hit, the request is served by the mock brain. Never queue requests for later.
 - Every live call updates the meter (`llm_calls_count`, tokens, `estimated_cost_usd`). The meter
   is shown in the HUD at all times, survives world resets, and must never be hidden.

@@ -229,10 +229,26 @@ class WorldEngine:
         # Visitor ids (v01, v02, …) only ever count up, even across resets and forks,
         # so a recycled resident's id is never handed to someone else.
         self._visitor_seq = 0
+        # Session worlds don't tick while nobody watches them (zero CPU for idle visitors).
+        self.run_unwatched = True
+        # Set on clones of a pre-warmed template: `reset()` copies it instead of re-running
+        # the 1-day warm-up (~1.3 s of blocking CPU), see `app/sessions.py`.
+        self._pristine: dict[str, object] | None = None
+        infra = set(self.__dict__)
         self.reset()
+        # Everything `reset()` creates is world state (what a pristine copy must restore).
+        self._world_keys = frozenset(set(self.__dict__) - infra)
 
     # ══ Lifecycle ═════════════════════════════════════════════════════════════
+    def pristine_state(self) -> dict[str, object]:
+        """The current world state (by reference) for `_pristine`; only for a template that never ticks."""
+        return {k: self.__dict__[k] for k in self._world_keys}
+
     def reset(self) -> None:
+        if self._pristine is not None:  # identical to a fresh warm-up from the same seed, in ~10 ms
+            self.__dict__.update(copy.deepcopy(self._pristine))
+            self.gatekeeper.reset_cooldowns()
+            return
         self.rng = random.Random(self.seed)
         self.trade_rng = random.Random(self.seed * 7919 + 1)  # separate stream for bargaining
         self.tick = 0
@@ -381,7 +397,7 @@ class WorldEngine:
         loop = asyncio.get_running_loop()
         while True:
             started = loop.time()
-            if not self.paused:
+            if not self.paused and (self.run_unwatched or self._subscribers):
                 try:
                     steps = max(1, round(self.speed)) if self.speed >= 1 else 1
                     for _ in range(steps):
@@ -578,34 +594,7 @@ class WorldEngine:
         if reason is None and not self.ablation.bdi:
             reason = "myopic"  # ablation: no commitment, re-deliberate every tick
         if reason is not None:
-            fresh = bdi.deliberate(a, mind.desires, self._context(a, hour))
-            cur = mind.intention
-            switched = cur is None or cur.status != "active" or fresh.goal is not cur.goal
-            rt.last_reason, rt.last_reason_tick = reason, self.tick
-            if switched:
-                rt.decisions.append(DecisionRecord(tick=self.tick, reason=reason, goal=fresh.goal,
-                                                   utility=fresh.utility, source=fresh.source))
-            if not self._warming:
-                st = self.stats
-                st.deliberations += 1
-                st.reconsider_reasons[reason] += 1
-                if switched:
-                    st.intentions_adopted += 1
-                    st.intentions_nudged += fresh.source == "cognition"
-                    if cur is not None:
-                        # A plan ending in a durative step (work, sleep, mingle…) never flips to
-                        # "done": it is *achieved* once execution reaches that final step.
-                        reached_end = (cur.step >= len(cur.plan) - 1
-                                       and cur.plan[-1] in bdi.DURATIVE_STEPS)
-                        if cur.status == "done" or (cur.status == "active" and reached_end):
-                            st.intentions_completed += 1
-                        elif cur.status == "failed":
-                            st.intentions_failed += 1
-                        else:
-                            st.intentions_abandoned += 1
-            if switched:
-                mind.intention = fresh
-                rt.goal, rt.path = None, []
+            self._deliberate(a, hour, reason)
 
         # Steer toward the current plan step.
         step = bdi.current_step(mind.intention)
@@ -614,6 +603,45 @@ class WorldEngine:
             rt.goal = target
             path = self.grid.astar(here, target)
             rt.path = path[1:] if path else []
+
+    def _deliberate(self, a: AgentState, hour: int, reason: str) -> None:
+        """Steps 3–4 of the BDI cycle: re-deliberate and commit to the winner if it changed."""
+        rt = self.rt[a.id]
+        mind = a.bdi
+        fresh = bdi.deliberate(a, mind.desires, self._context(a, hour))
+        cur = mind.intention
+        switched = cur is None or cur.status != "active" or fresh.goal is not cur.goal
+        rt.last_reason, rt.last_reason_tick = reason, self.tick
+        if switched:
+            rt.decisions.append(DecisionRecord(tick=self.tick, reason=reason, goal=fresh.goal,
+                                               utility=fresh.utility, source=fresh.source))
+        if not self._warming:
+            st = self.stats
+            st.deliberations += 1
+            st.reconsider_reasons[reason] += 1
+            if switched:
+                st.intentions_adopted += 1
+                st.intentions_nudged += fresh.source == "cognition"
+                if cur is not None:
+                    # A plan ending in a durative step (work, sleep, mingle…) never flips to
+                    # "done": it is *achieved* once execution reaches that final step.
+                    reached_end = (cur.step >= len(cur.plan) - 1
+                                   and cur.plan[-1] in bdi.DURATIVE_STEPS)
+                    if cur.status == "done" or (cur.status == "active" and reached_end):
+                        st.intentions_completed += 1
+                    elif cur.status == "failed":
+                        st.intentions_failed += 1
+                    else:
+                        st.intentions_abandoned += 1
+        if switched:
+            mind.intention = fresh
+            rt.goal, rt.path = None, []
+
+    def _deliberate_now(self, a: AgentState, reason: str) -> None:
+        """Between ticks (spawn, nudge): appraise and deliberate immediately, so the new
+        intention is visible right away instead of on the next tick. Pure, no RNG draws."""
+        a.bdi.desires = bdi.appraise(a, bread_base_price=self.economy.base_prices[BREAD])
+        self._deliberate(a, self.clock.hour, reason)
 
     # ── Movement ─────────────────────────────────────────────────────────────
     def _move(self, a: AgentState) -> None:
@@ -1209,6 +1237,7 @@ class WorldEngine:
         agent = self._spawn(seed, home, work, vitals=(40.0 + h % 15, 80.0 + (h >> 4) % 15))
         moved = self.economy.grant(VISITOR_WALLET, agent.wallet)
         agent.wallet += moved  # exactly mirrors the treasury side (no re-rounding)
+        self._deliberate_now(agent, "no_intention")  # head to work / home / bed per the hour, right away
 
         self._remember(agent, f"Moved into EchoVerse as a {role.value}, with {moved:.0f}c from the treasury.")
         self._post("council", "Town Council", None,
@@ -1271,19 +1300,24 @@ class WorldEngine:
         if applied:
             self._nudged[(agent_id, action)] = self.tick
         return NudgeAck(agent_id=a.id, action=action, applied=applied, message=message, target_id=target,
-                        amount=amount, wallet=round(a.wallet, 2), treasury=round(self.economy.treasury, 2))
+                        amount=amount, wallet=round(a.wallet, 2), treasury=round(self.economy.treasury, 2),
+                        agent=a.model_copy(deep=True))
 
     def _nudge_market(self, a: AgentState) -> tuple[bool, str]:
         first = a.name.split()[0]
         ctx = self._context(a, self.clock.hour)
         if ctx.sleep_window:
-            return False, f"{first} is asleep. The market can wait till morning."
+            return False, f"{first} is asleep until morning."
         if not ctx.can_shop:
             if a.wallet < ctx.bread_price:
                 return False, f"{first} can't afford bread right now ({ctx.bread_price:.2f}c a loaf)."
             return False, f"{first} just came back from the stalls. Try again in a moment."
         rt = self.rt[a.id]
-        rt.nudge_until, rt.nudge_fresh = self.tick + NUDGE_TICKS, True  # BDI weighs it on the next tick
+        rt.nudge_until = self.tick + NUDGE_TICKS
+        if self.tick < rt.talk_until or self.tick < rt.busy_until:
+            rt.nudge_fresh = True  # mid-conversation / mid-bite: BDI weighs it as soon as they're free
+        else:
+            self._deliberate_now(a, "visitor_nudge")  # BDI re-decides now; the Inspector updates at once
         self.bubbles[a.id] = SpeechBubble(agent_id=a.id, text="Off to the market!",
                                           expires_tick=self.tick + BUBBLE_TICKS)
         self._remember(a, "A visitor suggested a trip to the market.")
@@ -1702,6 +1736,13 @@ class WorldEngine:
                     q.get_nowait()
                 q.put_nowait(("snapshot", self.snapshot().model_dump_json()))
             q.put_nowait((event, data))
+
+    def close_streams(self) -> None:
+        """Tell every SSE client this world is gone (evicted/expired); they reconnect to a fresh one."""
+        for q in list(self._subscribers):
+            while not q.empty():
+                q.get_nowait()
+            q.put_nowait(("close", ""))
 
     def broadcast_snapshot(self) -> None:
         self._drain_pending()

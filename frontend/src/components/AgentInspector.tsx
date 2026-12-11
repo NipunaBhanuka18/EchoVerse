@@ -49,6 +49,8 @@ interface Props {
   onNudge?: (id: string, action: NudgeAction) => Promise<void>;
   /** Mobile: the spotlight card above already shows identity, stats and nudges. */
   compact?: boolean;
+  /** Bump to re-fetch the detail now (e.g. right after a nudge) instead of on the next poll. */
+  refreshKey?: number;
 }
 
 const NUDGES: { id: NudgeAction; icon: string; label: string; hint: string }[] = [
@@ -113,7 +115,7 @@ function SpectatorBar({ following, onFollow, onStep }: Pick<Props, "following" |
   );
 }
 
-export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep, onNudge, compact = false }: Props) {
+export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep, onNudge, compact = false, refreshKey = 0 }: Props) {
   // The BDI stack, memories and inventory aren't in the per-tick stream: poll the detail endpoint.
   const [detail, setDetail] = useState<AgentState | null>(null);
   const id = agent?.id;
@@ -128,7 +130,7 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect,
       alive = false;
       clearInterval(t);
     };
-  }, [id]);
+  }, [id, refreshKey]);
 
   if (!agent) {
     return (

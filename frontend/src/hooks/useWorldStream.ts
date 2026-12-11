@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { API_URL } from "@/lib/api";
+import { streamUrl } from "@/lib/api";
 import type { AgentState, Effect, WorldDelta, WorldSnapshot } from "@/lib/types";
 
 const MAX_POSTS = 200;
@@ -50,7 +50,7 @@ export function useWorldStream() {
 
     const connect = () => {
       setStatus("connecting");
-      es = new EventSource(`${API_URL}/api/v1/stream`);
+      es = new EventSource(streamUrl());
       es.onopen = () => setStatus("live");
 
       es.addEventListener("snapshot", (e) => {
@@ -121,5 +121,10 @@ export function useWorldStream() {
     };
   }, [pushMotion]);
 
-  return { world, status, motion, effects };
+  /** Swap in a fresh copy of one resident (e.g. a nudge reply), so the UI updates before the next poll. */
+  const patchAgent = useCallback((agent: AgentState) => {
+    setWorld((w) => (w ? { ...w, agents: w.agents.map((a) => (a.id === agent.id ? agent : a)) } : w));
+  }, []);
+
+  return { world, status, motion, effects, patchAgent };
 }

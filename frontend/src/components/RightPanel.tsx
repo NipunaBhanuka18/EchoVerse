@@ -22,9 +22,10 @@ interface Props {
   onFollow: () => void;
   onStep: (dir: -1 | 1) => void;
   onNudge: (id: string, action: NudgeAction) => Promise<void>;
+  refreshKey: number;
 }
 
-export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick, following, onFollow, onStep, onNudge }: Props) {
+export default function RightPanel({ world, tab, setTab, selected, onSelect, historyTick, following, onFollow, onStep, onNudge, refreshKey }: Props) {
   const thinking = world.cognition.thinking.length;
   // While scrubbing, the graph is the one from that checkpoint (static → poll slowly).
   const network = usePolling(() => api.network(historyTick), tab === "network", historyTick === null ? 2000 : 60000, historyTick);
@@ -80,6 +81,7 @@ export default function RightPanel({ world, tab, setTab, selected, onSelect, his
             onFollow={onFollow}
             onStep={onStep}
             onNudge={historyTick === null ? onNudge : undefined}
+            refreshKey={refreshKey}
           />
         )}
         {tab === "economy" && <EconomyChart history={world.history} market={world.market} trades={world.trades} />}

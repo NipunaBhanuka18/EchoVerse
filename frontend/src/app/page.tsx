@@ -26,7 +26,7 @@ import { fmtClock } from "@/lib/theme";
 import type { NudgeAction, TownMap } from "@/lib/types";
 
 export default function Home() {
-  const { world: live, status, motion, effects } = useWorldStream();
+  const { world: live, status, motion, effects, patchAgent } = useWorldStream();
   const { theme } = useTheme();
   const travel = useTimeTravel(live?.clock.tick);
   const [map, setMap] = useState<TownMap | null>(null);
@@ -116,20 +116,35 @@ export default function Home() {
   );
 
   const { push } = story;
+  const [inspectorRefresh, setInspectorRefresh] = useState(0);
   const nudge = useCallback(
     async (id: string, action: NudgeAction) => {
       try {
         const ack = await api.nudge(id, action);
+        // Show the re-decided intention / new wallet at once, then re-fetch the full detail.
+        patchAgent(ack.agent);
+        setInspectorRefresh((n) => n + 1);
         // The story feed already narrates your own resident's whisper (from the rumor hop).
         if (!(ack.applied && action === "rumor" && id === residentId)) push(ack.message, ack.applied ? "good" : "info");
       } catch (e) {
         push(errorDetail(e), "bad");
       }
     },
-    [push, residentId],
+    [push, residentId, patchAgent],
   );
 
   const gazette = useGazette(live);
+  // Gazette "Inspect": spotlight the story's resident (or open the panel the story is about).
+  const inspectHeadline = useCallback(() => {
+    const h = gazette.headline;
+    if (!h) return;
+    if (h.subject_id) {
+      select(h.subject_id);
+      setFollow(true);
+    }
+    gazette.dismiss();
+    return h;
+  }, [gazette, select]);
   const ui = useMemo(() => ({ select, setTab }), [select]);
   const scenario = useScenario(live, travel, ui);
 
@@ -162,6 +177,8 @@ export default function Home() {
         travel={travel}
         scenario={scenario}
         gazette={gazette}
+        onInspectHeadline={inspectHeadline}
+        inspectorRefresh={inspectorRefresh}
         toasts={story.toasts}
         onNudge={nudge}
         residentId={residentId}
@@ -201,10 +218,8 @@ export default function Home() {
                 headline={gazette.headline}
                 onDismiss={gazette.dismiss}
                 onInspect={() => {
-                  const h = gazette.headline!;
-                  if (h.subject_id) select(h.subject_id);
-                  setTab(h.kind === "inflation" ? "economy" : "network");
-                  gazette.dismiss();
+                  const h = inspectHeadline();
+                  if (h) setTab(h.subject_id ? "inspector" : h.kind === "inflation" ? "economy" : "network");
                 }}
               />
             )}
@@ -280,6 +295,7 @@ export default function Home() {
             onFollow={() => setFollow((f) => !f)}
             onStep={step}
             onNudge={nudge}
+            refreshKey={inspectorRefresh}
           />
         ) : (
           <aside className="glass mb-3 mr-3 grid place-items-center rounded-2xl text-sm text-ink-3">

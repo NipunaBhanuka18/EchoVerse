@@ -538,6 +538,7 @@ class NudgeAck(Strict):
     amount: float = Field(default=0.0, description="Coins moved from the treasury (stimulus).")
     wallet: float
     treasury: float
+    agent: AgentState = Field(description="The resident right after the nudge (intention already re-decided).")
 
 
 # ── Explainability & scientific metrics ──────────────────────────────────────

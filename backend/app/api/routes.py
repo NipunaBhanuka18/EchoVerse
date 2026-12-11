@@ -6,12 +6,13 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sse_starlette.sse import EventSourceResponse
 
 from app.engine.residents import MAX_VISITORS
 from app.engine.simulation import WorldEngine
+from app.sessions import DEFAULT_SESSION
 from app.schemas.world import (
     ActiveShock,
     AgentState,
@@ -45,6 +46,7 @@ class Health(BaseModel):
     brain_mode: str
     tick: int
     subscribers: int
+    sessions: int
 
 
 class GodModeAck(BaseModel):
@@ -60,17 +62,27 @@ class ControlAck(BaseModel):
     tick: int
 
 
-def get_engine(request: Request) -> WorldEngine:
-    return request.app.state.engine
+async def get_engine(
+    request: Request,
+    x_session_id: str | None = Header(default=None, description="This visitor's isolated world."),
+    session_id: str | None = Query(default=None, description="Same as X-Session-Id (for EventSource)."),
+) -> WorldEngine:
+    """Each visitor session has its own world; no id means the shared "default" world."""
+    try:
+        return await request.app.state.sessions.get(x_session_id or session_id or DEFAULT_SESSION)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/health", response_model=Health)
-async def health(engine: WorldEngine = Depends(get_engine)) -> Health:
+async def health(request: Request, engine: WorldEngine = Depends(get_engine)) -> Health:
+    """Also creates the caller's world, so the welcome screen's wake-up ping pre-builds it."""
     return Health(
         status="ok",
         brain_mode=engine.gatekeeper.meter().effective_mode,
         tick=engine.tick,
         subscribers=len(engine._subscribers),
+        sessions=len(request.app.state.sessions),
     )
 
 
@@ -107,6 +119,8 @@ async def stream(request: Request, engine: WorldEngine = Depends(get_engine)) ->
                     event, data = await asyncio.wait_for(queue.get(), timeout=5.0)
                 except TimeoutError:
                     continue
+                if event == "close":  # world evicted/expired: end the stream, the client reconnects
+                    break
                 yield {"event": event, "data": data}
         finally:
             engine.unsubscribe(queue)
