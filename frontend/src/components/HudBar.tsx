@@ -10,7 +10,7 @@ import { exportTownSnapshot } from "@/lib/snapshot";
 import { fmtClock } from "@/lib/theme";
 import type { ScenarioName, WorldSnapshot } from "@/lib/types";
 
-const SPEEDS = [0.5, 1, 2, 4, 8];
+export const SPEEDS = [0.5, 1, 2, 4, 8];
 
 function PriceTicker({ icon, label, price, base }: { icon: string; label: string; price: number; base: number }) {
   const prev = useRef(price);
@@ -38,7 +38,7 @@ function PriceTicker({ icon, label, price, base }: { icon: string; label: string
   );
 }
 
-const SCENARIOS: { name: ScenarioName; title: string; blurb: string; icon: string }[] = [
+export const SCENARIOS: { name: ScenarioName; title: string; blurb: string; icon: string }[] = [
   {
     name: "bread_cartel",
     icon: "⛔",

@@ -82,6 +82,12 @@ export default function WelcomeModal({
 
   useEffect(() => () => clearTimeout(closeTimer.current), []);
 
+  // Focus the name field on desktop; on touch screens wait for a tap (the keyboard would cover the form).
+  const nameRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!window.matchMedia("(pointer: coarse)").matches) nameRef.current?.focus();
+  }, []);
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (phase !== "form") return;
@@ -123,31 +129,31 @@ export default function WelcomeModal({
       aria-modal="true"
       aria-labelledby={titleId}
       onKeyDown={onKeyDown}
-      className={`fixed inset-0 z-50 grid place-items-center p-4 ${revealing ? "pointer-events-none" : ""}`}
+      className={`fixed inset-0 z-50 grid place-items-center p-3 md:p-4 ${revealing ? "pointer-events-none" : ""}`}
     >
       <div className={`absolute inset-0 bg-bg/85 backdrop-blur-md ${revealing ? "veil-out" : ""}`} />
 
       <form
         onSubmit={submit}
-        className={`glass relative w-full max-w-md rounded-3xl px-6 py-7 text-center sm:px-8 ${revealing ? "welcome-out" : "welcome-in"}`}
+        className={`glass relative w-[92vw] max-w-md rounded-3xl max-md:overflow-y-auto px-5 py-5 text-center max-md:max-h-[calc(100dvh-1.5rem)] sm:px-8 md:py-7 ${revealing ? "welcome-out" : "welcome-in"}`}
       >
         <Emblem className="mx-auto" />
-        <h1 id={titleId} className="font-display mt-4 text-3xl tracking-tight text-ink">
+        <h1 id={titleId} className="font-display mt-3 text-[1.7rem] tracking-tight text-ink md:mt-4 md:text-3xl">
           Echo<span className="italic text-accent-ink">Verse</span>
         </h1>
         <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-ink-2">
           Sixteen AI residents trade, gossip and hold grudges. Move in and see how they treat you.
         </p>
 
-        <label htmlFor={nameId} className="eyebrow mt-6 block text-left">
+        <label htmlFor={nameId} className="eyebrow mt-4 block text-left md:mt-6">
           Your name
         </label>
         <input
           id={nameId}
+          ref={nameRef}
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={20}
-          autoFocus
           autoComplete="off"
           spellCheck={false}
           placeholder="Leave blank for a town name"
@@ -155,7 +161,7 @@ export default function WelcomeModal({
           className="mt-1.5 w-full rounded-xl bg-surface-2 px-4 py-3 text-[15px] text-ink ring-1 ring-line transition placeholder:text-ink-3 focus:outline-none focus:ring-2 focus:ring-accent"
         />
 
-        <div id={roleLabelId} className="eyebrow mt-5 text-left">
+        <div id={roleLabelId} className="eyebrow mt-4 text-left md:mt-5">
           Your trade
         </div>
         <div role="radiogroup" aria-labelledby={roleLabelId} onKeyDown={onRoleKey} className="mt-1.5 flex flex-wrap gap-1.5">
@@ -171,7 +177,7 @@ export default function WelcomeModal({
                 data-role={r.id}
                 disabled={phase !== "form"}
                 onClick={() => setRole(r.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-semibold ring-1 transition active:scale-95 ${
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-full px-3.5 py-2 text-[13px] font-semibold ring-1 transition active:scale-95 md:min-h-0 md:px-3 md:py-1.5 ${
                   on ? "bg-ink text-bg ring-ink" : "bg-surface-2 text-ink-2 ring-line hover:text-ink"
                 }`}
               >
@@ -187,7 +193,7 @@ export default function WelcomeModal({
         <button
           type="submit"
           disabled={phase !== "form"}
-          className="mt-5 w-full rounded-xl bg-accent px-5 py-3 text-[15px] font-bold text-on-accent shadow-lg transition hover:brightness-105 active:scale-[0.98] disabled:cursor-wait disabled:opacity-80"
+          className="mt-4 w-full rounded-xl bg-accent px-5 py-3.5 md:mt-5 md:py-3 text-[15px] font-bold text-on-accent shadow-lg transition hover:brightness-105 active:scale-[0.98] disabled:cursor-wait disabled:opacity-80"
         >
           {phase === "form" ? "Enter EchoVerse" : awake ? "Moving in…" : "Waking the town…"}
         </button>

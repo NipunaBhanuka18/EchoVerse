@@ -17,9 +17,12 @@ interface Props {
   activeShocks: ActiveShock[];
   tick: number;
   market: MarketState | null;
+  /** "panel": unframed, full-width layout for the mobile Sandbox tab. */
+  variant?: "dock" | "panel";
 }
 
-export default function GodModeDock({ selected, activeShocks, tick, market }: Props) {
+export default function GodModeDock({ selected, activeShocks, tick, market, variant = "dock" }: Props) {
+  const panel = variant === "panel";
   const [rumor, setRumor] = useState("");
   const [toast, setToast] = useState<{ ok: boolean; text: string; key: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +47,7 @@ export default function GodModeDock({ selected, activeShocks, tick, market }: Pr
 
   return (
     // pl-16 keeps the label clear of the Next.js dev indicator in the bottom-left corner.
-    <div className="glass relative z-10 mx-3 mb-3 rounded-2xl py-2.5 pl-16 pr-3">
+    <div className={panel ? "relative p-2" : "glass relative z-10 mx-3 mb-3 rounded-2xl py-2.5 pl-16 pr-3"}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-display mr-1 text-[15px] italic text-accent-ink">
           God Mode
@@ -80,6 +83,7 @@ export default function GodModeDock({ selected, activeShocks, tick, market }: Pr
             market={market}
             selected={selected}
             hikeActive={activeShocks.some((s) => s.type === "TAX_HIKE")}
+            inline={panel}
             onResult={(ok, text) => {
               setToast({ ok, text, key: Date.now() });
               setTimeout(() => setToast(null), 3500);
@@ -88,7 +92,7 @@ export default function GodModeDock({ selected, activeShocks, tick, market }: Pr
         )}
 
         <form
-          className="ml-auto flex min-w-[300px] flex-1 items-center gap-2"
+          className={`ml-auto flex flex-1 items-center gap-2 ${panel ? "w-full" : "min-w-[300px]"}`}
           onSubmit={(e) => {
             e.preventDefault();
             if (rumor.trim().length >= 3) fire("CUSTOM_RUMOR", rumor.trim());

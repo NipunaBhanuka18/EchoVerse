@@ -5,6 +5,7 @@ import Backdrop from "@/components/Backdrop";
 import GazetteBanner from "@/components/GazetteBanner";
 import GodModeDock from "@/components/GodModeDock";
 import HudBar from "@/components/HudBar";
+import MobileShell from "@/components/MobileShell";
 import RightPanel, { type Tab } from "@/components/RightPanel";
 import ScenarioToast from "@/components/ScenarioToast";
 import StoryToasts from "@/components/StoryToasts";
@@ -13,6 +14,7 @@ import TownCanvas from "@/components/TownCanvas";
 import WelcomeModal, { RESIDENT_KEY, WELCOME_KEY } from "@/components/WelcomeModal";
 import XRayOverlay from "@/components/XRayOverlay";
 import { useGazette } from "@/hooks/useGazette";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { usePolling } from "@/hooks/usePolling";
 import { useScenario } from "@/hooks/useScenario";
 import { useStory } from "@/hooks/useStory";
@@ -135,6 +137,40 @@ export default function Home() {
   const [xrayOn, setXrayOn] = useState(false);
   const xray = usePolling(() => api.xray(selectedId ?? ""), xrayOn && !!selectedId && !past, 400, selectedId);
 
+  const overlay = welcome ? <WelcomeModal onSpawned={spotlight} onClose={closeWelcome} /> : null;
+
+  // < 768px: the app-like mobile shell (same state, different layout); desktop below is unchanged.
+  const mobile = useIsMobile();
+  if (mobile) {
+    return (
+      <MobileShell
+        live={live}
+        world={world}
+        status={status}
+        map={map}
+        motion={motion}
+        effects={effects}
+        theme={theme}
+        selected={selected}
+        selectedId={selectedId}
+        onSelect={select}
+        following={follow}
+        setFollow={setFollow}
+        xrayOn={xrayOn}
+        onToggleXray={() => setXrayOn((v) => !v)}
+        xray={xray.data?.agent_id === selectedId ? xray.data : null}
+        travel={travel}
+        scenario={scenario}
+        gazette={gazette}
+        toasts={story.toasts}
+        onNudge={nudge}
+        residentId={residentId}
+        tension={tension}
+        overlay={overlay}
+      />
+    );
+  }
+
   return (
     <main className="relative flex h-screen flex-col overflow-hidden bg-bg text-ink">
       <Backdrop tension={tension} />
@@ -251,7 +287,7 @@ export default function Home() {
           </aside>
         )}
       </div>
-      {welcome && <WelcomeModal onSpawned={spotlight} onClose={closeWelcome} />}
+      {overlay}
     </main>
   );
 }

@@ -2,13 +2,22 @@
 
 import type { ScenarioToastModel } from "@/hooks/useScenario";
 
-export default function ScenarioToast({ toast, pushed = false }: { toast: ScenarioToastModel; pushed?: boolean }) {
+export default function ScenarioToast({
+  toast,
+  pushed = false,
+  placement,
+}: {
+  toast: ScenarioToastModel;
+  pushed?: boolean;
+  /** Replaces the desktop position/width classes (mobile). */
+  placement?: string;
+}) {
   return (
     <div
       role="status"
       aria-live="polite"
       key={toast.step}
-      className={`spring-in absolute left-6 z-20 ${pushed ? "top-[150px]" : "top-6"} w-[330px] rounded-2xl border border-line bg-surface-solid p-3 shadow-[var(--shadow)]`}
+      className={`spring-in absolute z-20 ${placement ?? `left-6 ${pushed ? "top-[150px]" : "top-6"} w-[330px]`} rounded-2xl border border-line bg-surface-solid p-3 shadow-[var(--shadow)]`}
     >
       <div className="flex items-center gap-2">
         <span className="h-2 w-2 rounded-full bg-accent pulse-soft" />

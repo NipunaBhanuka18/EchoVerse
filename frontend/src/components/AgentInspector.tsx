@@ -47,6 +47,8 @@ interface Props {
   onStep: (dir: -1 | 1) => void;
   /** Live world only: visitor nudges (absent while viewing the past). */
   onNudge?: (id: string, action: NudgeAction) => Promise<void>;
+  /** Mobile: the spotlight card above already shows identity, stats and nudges. */
+  compact?: boolean;
 }
 
 const NUDGES: { id: NudgeAction; icon: string; label: string; hint: string }[] = [
@@ -56,7 +58,7 @@ const NUDGES: { id: NudgeAction; icon: string; label: string; hint: string }[] =
 ];
 
 /** "Resident Nudges": tiny visitor levers. The engine decides if and how they happen. */
-function NudgeBar({ agentId, onNudge }: { agentId: string; onNudge: NonNullable<Props["onNudge"]> }) {
+export function NudgeBar({ agentId, onNudge }: { agentId: string; onNudge: NonNullable<Props["onNudge"]> }) {
   const [busy, setBusy] = useState<NudgeAction | null>(null);
   const run = async (action: NudgeAction) => {
     setBusy(action);
@@ -111,7 +113,7 @@ function SpectatorBar({ following, onFollow, onStep }: Pick<Props, "following" |
   );
 }
 
-export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep, onNudge }: Props) {
+export default function AgentInspector({ agent, agents, rumors, bread, onSelect, following, onFollow, onStep, onNudge, compact = false }: Props) {
   // The BDI stack, memories and inventory aren't in the per-tick stream: poll the detail endpoint.
   const [detail, setDetail] = useState<AgentState | null>(null);
   const id = agent?.id;
@@ -167,10 +169,10 @@ export default function AgentInspector({ agent, agents, rumors, bread, onSelect,
 
   return (
     <div key={agent.id} className="spring-in space-y-3 p-3">
-      <SpectatorBar following={following} onFollow={onFollow} onStep={onStep} />
-      {onNudge && (agent.id.startsWith("v") || following) && <NudgeBar agentId={agent.id} onNudge={onNudge} />}
+      {!compact && <SpectatorBar following={following} onFollow={onFollow} onStep={onStep} />}
+      {!compact && onNudge && (agent.id.startsWith("v") || following) && <NudgeBar agentId={agent.id} onNudge={onNudge} />}
       {/* Identity */}
-      <div className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
+      <div hidden={compact} className="relative overflow-hidden rounded-2xl p-4 ring-1 ring-line" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${color} 26%, var(--surface-solid)), var(--surface-solid) 70%)` }}>
         <div className="flex items-start gap-3">
           <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl text-2xl font-black text-[#11100e] shadow-lg" style={{ background: `linear-gradient(160deg,#fff,${color} 40%)` }}>
             {agent.name[0]}

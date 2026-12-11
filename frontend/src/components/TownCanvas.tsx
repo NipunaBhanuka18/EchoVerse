@@ -451,6 +451,10 @@ export default function TownCanvas({
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [tile, setTile] = useState(32);
+  // Re-read on every resize so zooming / moving between screens re-renders crisply (capped for phones).
+  const [dpr, setDpr] = useState(() => (typeof window === "undefined" ? 1 : Math.min(3, window.devicePixelRatio || 1)));
+  // Fingers are blunter than cursors: touch taps get a ~22px hit radius (mouse keeps 0.65 tiles).
+  const pointerKind = useRef("mouse");
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   // Latest props for the rAF loop without restarting it.
@@ -467,6 +471,7 @@ export default function TownCanvas({
       const byW = el.clientWidth / map.width;
       const byH = el.clientHeight / map.height;
       setTile(Math.max(12, Math.floor(Math.min(byW, byH))));
+      setDpr(Math.min(3, window.devicePixelRatio || 1));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -476,7 +481,6 @@ export default function TownCanvas({
     const canvas = canvasRef.current;
     if (!map || !canvas) return;
     const pal = PALETTES[theme];
-    const dpr = window.devicePixelRatio || 1;
     const W = map.width * tile;
     const H = map.height * tile;
     canvas.width = W * dpr;
@@ -933,7 +937,8 @@ export default function TownCanvas({
         const seen = bubbleBorn.get(b.agent_id);
         if (!seen || seen.text !== b.text) bubbleBorn.set(b.agent_id, { text: b.text, born: now });
         const born = bubbleBorn.get(b.agent_id)!.born;
-        const s = easeOutBack(Math.min(1, (now - born) / 380));
+        // Small (phone) maps shrink bubbles with the tiles, so chatter doesn't bury the town (desktop: k = 1).
+        const s = easeOutBack(Math.min(1, (now - born) / 380)) * Math.min(1, Math.max(0.7, ts / 26));
         const float = Math.sin((now + b.agent_id.charCodeAt(2) * 300) / 650) * 2;
         const cx = (pt.x + 0.5) * ts;
         const top = (pt.y + 0.5) * ts - ts * 0.75 + float;
@@ -993,7 +998,7 @@ export default function TownCanvas({
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [map, tile, motion, effects, theme]);
+  }, [map, tile, dpr, motion, effects, theme]);
 
   const hit = (e: React.MouseEvent<HTMLCanvasElement>): string | null => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -1004,7 +1009,7 @@ export default function TownCanvas({
     const mx = wx / tile - 0.5;
     const my = wy / tile - 0.5 + 0.2; // avatars stand slightly above their tile centre
     let best: string | null = null;
-    let bestD = 0.65;
+    let bestD = pointerKind.current === "mouse" ? 0.65 : Math.max(0.65, 22 / (tile * cv.z));
     for (const [id, p] of drawn.current) {
       const d = Math.hypot(p.x - mx, p.y - my);
       if (d < bestD) {
@@ -1021,7 +1026,10 @@ export default function TownCanvas({
       <canvas
         ref={canvasRef}
         data-town-canvas
-        className={`rounded-2xl ring-1 ring-line shadow-[var(--shadow)] ${hoverId ? "cursor-pointer" : "cursor-default"}`}
+        className={`touch-manipulation rounded-2xl ring-1 ring-line shadow-[var(--shadow)] ${hoverId ? "cursor-pointer" : "cursor-default"}`}
+        onPointerDown={(e) => {
+          pointerKind.current = e.pointerType || "mouse";
+        }}
         onClick={(e) => onSelect(hit(e))}
         onMouseMove={(e) => setHoverId(hit(e))}
         onMouseLeave={() => setHoverId(null)}
