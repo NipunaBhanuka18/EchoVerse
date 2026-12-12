@@ -135,12 +135,13 @@ export default function WelcomeModal({
       onKeyDown={onKeyDown}
       className={`fixed inset-0 z-50 grid place-items-center p-3 md:p-4 ${revealing ? "pointer-events-none" : ""}`}
     >
-      <div className={`absolute inset-0 bg-bg/85 backdrop-blur-md ${revealing ? "veil-out" : ""}`} />
+      <div className={`absolute inset-0 bg-bg/95 ${revealing ? "veil-out" : ""}`} />
 
-      <form
-        onSubmit={submit}
-        className={`glass relative w-[92vw] max-w-md rounded-3xl max-md:overflow-y-auto px-5 py-5 text-center max-md:max-h-[calc(100dvh-1.5rem)] sm:px-8 md:py-7 ${revealing ? "welcome-out" : "welcome-in"}`}
-      >
+      {!revealing && (
+        <form
+          onSubmit={submit}
+          className="glass relative w-[92vw] max-w-md rounded-3xl max-md:overflow-y-auto px-5 py-5 text-center max-md:max-h-[calc(100dvh-1.5rem)] sm:px-8 md:py-7"
+        >
         <Emblem className="mx-auto" />
         <h1 id={titleId} className="font-display mt-3 text-[1.7rem] tracking-tight text-ink md:mt-4 md:text-3xl">
           Echo<span className="italic text-accent-ink">Verse</span>
@@ -223,7 +224,8 @@ export default function WelcomeModal({
             Skip &amp; spectate →
           </button>
         </div>
-      </form>
+        </form>
+      )}
 
       {revealing && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">

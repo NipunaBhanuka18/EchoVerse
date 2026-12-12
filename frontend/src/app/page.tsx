@@ -36,7 +36,7 @@ export default function Home() {
   const [tab, setTab] = useState<Tab>("pulse");
 
   useEffect(() => {
-    if (status !== "live" || map) return;
+    if (map) return;
     api.map().then(setMap).catch(() => {});
   }, [status, map]);
 
@@ -91,13 +91,13 @@ export default function Home() {
   }, []);
   const story = useStory(live, residentId);
 
-  // First visit this session: the "Enter EchoVerse" overlay (checked after mount: sessionStorage is client-only).
-  const [welcome, setWelcome] = useState(false);
+  // First visit this session: resolve before showing the dashboard so it never flashes at full opacity pre-hydration.
+  const [welcome, setWelcome] = useState<"pending" | "open" | "closed">("pending");
   useEffect(() => {
     try {
-      if (!sessionStorage.getItem(WELCOME_KEY)) setWelcome(true);
+      setWelcome(sessionStorage.getItem(WELCOME_KEY) ? "closed" : "open");
     } catch {
-      setWelcome(true); // storage blocked: still greet the visitor
+      setWelcome("open"); // storage blocked: still greet the visitor
     }
   }, []);
   const closeWelcome = useCallback(() => {
@@ -106,7 +106,7 @@ export default function Home() {
     } catch {
       /* storage blocked: the overlay simply returns on refresh */
     }
-    setWelcome(false);
+    setWelcome("closed");
   }, []);
   // The newcomer is spotlighted while the logo reveal is still playing over the town.
   const { goLive } = travel;
@@ -172,10 +172,13 @@ export default function Home() {
   const [xrayOn, setXrayOn] = useState(false);
   const xray = usePolling(() => api.xray(selectedId ?? ""), xrayOn && !!selectedId && !past, 400, selectedId);
 
-  const overlay = welcome ? <WelcomeModal onSpawned={spotlight} onClose={closeWelcome} /> : null;
+  const overlay = welcome === "open" ? <WelcomeModal onSpawned={spotlight} onClose={closeWelcome} /> : null;
 
   // < 768px: the app-like mobile shell (same state, different layout); desktop below is unchanged.
   const mobile = useIsMobile();
+  if (welcome === "pending") {
+    return <main className="h-screen w-screen overflow-hidden bg-bg" aria-busy="true" />;
+  }
   if (mobile) {
     return (
       <MobileShell

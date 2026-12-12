@@ -47,18 +47,37 @@ export function useWorldStream() {
     let es: EventSource | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let closed = false;
+    let hasWorld = false;
 
-    const connect = () => {
-      setStatus("connecting");
+    const connect = (isRetry: boolean) => {
+      if (!isRetry) setStatus("connecting");
       es = new EventSource(streamUrl());
-      es.onopen = () => setStatus("live");
 
       es.addEventListener("snapshot", (e) => {
         const snap = JSON.parse((e as MessageEvent).data) as WorldSnapshot;
-        pushMotion(positionsOf(snap.agents), true);
-        effects.current = [];
-        setWorld(snap);
+        hasWorld = true;
         setStatus("live");
+        setWorld((prev) => {
+          if (!prev || snap.clock.tick < prev.clock.tick) {
+            pushMotion(positionsOf(snap.agents), true);
+            effects.current = [];
+            return snap;
+          }
+          if (snap.clock.tick === prev.clock.tick) {
+            // Duplicate snapshot on reconnect for the same tick: keep current UI state untouched.
+            return prev;
+          }
+          // Reconnect to a slightly newer tick of the same world: preserve accumulated logs/history.
+          pushMotion(positionsOf(snap.agents), snap.clock.tick - prev.clock.tick > 3);
+          return {
+            ...snap,
+            history: prev.history.length > snap.history.length ? prev.history : snap.history,
+            posts: prev.posts.length > snap.posts.length ? prev.posts : snap.posts,
+            conversations: prev.conversations.length > snap.conversations.length ? prev.conversations : snap.conversations,
+            trades: prev.trades.length > snap.trades.length ? prev.trades : snap.trades,
+            headlines: prev.headlines.length > snap.headlines.length ? prev.headlines : snap.headlines,
+          };
+        });
       });
 
       es.addEventListener("delta", (e) => {
@@ -68,6 +87,7 @@ export function useWorldStream() {
           effects.current.push(...d.effects);
           if (effects.current.length > 120) effects.current.splice(0, effects.current.length - 120);
         }
+        setStatus((s) => (s === "live" ? s : "live"));
         setWorld((w) => {
           if (!w) return w;
           const frames = new Map(d.agents.map((f) => [f.id, f]));
@@ -108,12 +128,14 @@ export function useWorldStream() {
       es.onerror = () => {
         es?.close();
         if (closed) return;
-        setStatus("offline");
-        retry = setTimeout(connect, 2000);
+        // During initial Render cold-start before a snapshot arrives, report offline cleanly
+        // without flickering back to "connecting" on every 2s retry.
+        if (!hasWorld) setStatus("offline");
+        retry = setTimeout(() => connect(true), 2000);
       };
     };
 
-    connect();
+    connect(false);
     return () => {
       closed = true;
       clearTimeout(retry);

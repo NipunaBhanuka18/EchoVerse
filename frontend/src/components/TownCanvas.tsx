@@ -208,10 +208,12 @@ function analyse(map: TownMap): Scene {
 /** Bake everything that doesn't move once per (size, theme). */
 function renderStatic(map: TownMap, scene: Scene, ts: number, dpr: number, p: Palette): HTMLCanvasElement {
   const c = document.createElement("canvas");
-  c.width = map.width * ts * dpr;
-  c.height = map.height * ts * dpr;
+  const w = map.width * ts;
+  const h = map.height * ts;
+  c.width = Math.max(1, Math.round(w * dpr));
+  c.height = Math.max(1, Math.round(h * dpr));
   const g = c.getContext("2d")!;
-  g.scale(dpr, dpr);
+  g.scale(c.width / w, c.height / h);
 
   for (let y = 0; y < map.height; y++) {
     for (let x = 0; x < map.width; x++) {
@@ -472,7 +474,7 @@ export default function TownCanvas({
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [tile, setTile] = useState(32);
+  const [tile, setTile] = useState(0);
   // Re-read on every resize so zooming / moving between screens re-renders crisply (capped for phones).
   const [dpr, setDpr] = useState(() => (typeof window === "undefined" ? 1 : Math.min(3, window.devicePixelRatio || 1)));
   // Fingers are blunter than cursors: touch taps get a ~22px hit radius (mouse keeps 0.65 tiles).
@@ -484,6 +486,9 @@ export default function TownCanvas({
   live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId, onBubble };
   // Survives resizes / theme swaps, so a redraw never re-pops (or re-voices) a line.
   const shownRef = useRef(new Map<string, ShownBubble>());
+  const particlesRef = useRef<Particle[]>([]);
+  const lastBufferRef = useRef({ tile: 0, pxW: 0, pxH: 0 });
+  const camDimsRef = useRef({ w: 0, h: 0 });
   // Camera (world px centre + zoom); shared with hit-testing.
   const cam = useRef({ x: 0, y: 0, z: 1 });
   const drawn = useRef(new Map<string, { x: number; y: number }>());
@@ -491,37 +496,63 @@ export default function TownCanvas({
   useEffect(() => {
     if (!map || !wrapRef.current) return;
     const el = wrapRef.current;
-    const ro = new ResizeObserver(() => {
+    const measure = () => {
+      if (el.clientWidth <= 0 || el.clientHeight <= 0) return;
       const byW = el.clientWidth / map.width;
       const byH = el.clientHeight / map.height;
-      setTile(Math.max(12, Math.floor(Math.min(byW, byH))));
-      setDpr(Math.min(3, window.devicePixelRatio || 1));
-    });
+      const nextTile = Math.max(12, Math.floor(Math.min(byW, byH)));
+      const nextDpr = Math.min(3, window.devicePixelRatio || 1);
+      const nextPxW = Math.round(map.width * nextTile * nextDpr);
+      const nextPxH = Math.round(map.height * nextTile * nextDpr);
+      const prev = lastBufferRef.current;
+      if (
+        nextTile !== prev.tile ||
+        Math.abs(nextPxW - prev.pxW) >= 1 ||
+        Math.abs(nextPxH - prev.pxH) >= 1
+      ) {
+        lastBufferRef.current = { tile: nextTile, pxW: nextPxW, pxH: nextPxH };
+        setTile(nextTile);
+        setDpr(nextDpr);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [map]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!map || !canvas) return;
+    if (!map || !canvas || tile <= 0) return;
     const pal = PALETTES[theme];
     const W = map.width * tile;
     const H = map.height * tile;
-    canvas.width = W * dpr;
-    canvas.height = H * dpr;
+    const pixelW = Math.max(1, Math.round(W * dpr));
+    const pixelH = Math.max(1, Math.round(H * dpr));
+    const effDpr = pixelW / W;
+    if (Math.abs(canvas.width - pixelW) >= 1 || Math.abs(canvas.height - pixelH) >= 1) {
+      canvas.width = pixelW;
+      canvas.height = pixelH;
+    }
     canvas.style.width = `${W}px`;
     canvas.style.height = `${H}px`;
     const g = canvas.getContext("2d")!;
     const scene = analyse(map);
-    const base = renderStatic(map, scene, tile, dpr, pal);
-    const particles: Particle[] = [];
+    const base = renderStatic(map, scene, tile, effDpr, pal);
+    const particles = particlesRef.current;
     const shown = shownRef.current;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let xrayKey = "";
     let xrayBorn = 0;
     let raf = 0;
     const ts = tile;
-    if (cam.current.x === 0) cam.current = { x: W / 2, y: H / 2, z: 1 };
+    if (camDimsRef.current.w === 0 || cam.current.x === 0) {
+      cam.current = { x: W / 2, y: H / 2, z: 1 };
+    } else if (camDimsRef.current.w !== W || camDimsRef.current.h !== H) {
+      cam.current.x = (cam.current.x / camDimsRef.current.w) * W;
+      cam.current.y = (cam.current.y / camDimsRef.current.h) * H;
+    }
+    camDimsRef.current = { w: W, h: H };
 
     const frame = (now: number) => {
       const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId, onBubble } = live.current;
@@ -545,10 +576,10 @@ export default function TownCanvas({
       cv.x += (target.x - cv.x) * k;
       cv.y += (target.y - cv.y) * k;
       cv.z += (target.z - cv.z) * k;
-      const sc = dpr * cv.z;
+      const sc = effDpr * cv.z;
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, canvas.width, canvas.height);
-      g.setTransform(sc, 0, 0, sc, dpr * (W / 2 - cv.x * cv.z), dpr * (H / 2 - cv.y * cv.z));
+      g.setTransform(sc, 0, 0, sc, effDpr * (W / 2 - cv.x * cv.z), effDpr * (H / 2 - cv.y * cv.z));
       g.drawImage(base, 0, 0, W, H);
 
       // ── Animated scenery ──
@@ -1052,11 +1083,13 @@ export default function TownCanvas({
 
       raf = requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(frame);
+    // Paint immediately after resizing/re-baking so the buffer is never blank for a frame.
+    frame(performance.now());
     return () => cancelAnimationFrame(raf);
   }, [map, tile, dpr, motion, effects, theme]);
 
   const hit = (e: React.MouseEvent<HTMLCanvasElement>): string | null => {
+    if (tile <= 0) return null;
     const rect = e.currentTarget.getBoundingClientRect();
     const cv = cam.current;
     // Screen → world through the camera (identity when not following).
@@ -1082,6 +1115,7 @@ export default function TownCanvas({
       <canvas
         ref={canvasRef}
         data-town-canvas
+        style={tile > 0 ? undefined : { display: "none" }}
         className={`touch-manipulation rounded-2xl ring-1 ring-line shadow-[var(--shadow)] ${hoverId ? "cursor-pointer" : "cursor-default"}`}
         onPointerDown={(e) => {
           pointerKind.current = e.pointerType || "mouse";
