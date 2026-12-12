@@ -151,6 +151,10 @@ Commands: `cd backend && uv run pytest` · `uv run uvicorn app.main:app --reload
 - Endpoint polling goes through `usePolling` (only while the tab or popover is open). Time-travel state
   lives in `useTimeTravel`. While previewing the past, every panel shows the checkpoint, but the LLM meter stays live.
 - Particle effects go through `useWorldStream().effects` (a ref queue), never React state.
+- Speech bubbles linger client-side (`BUBBLE_TTL_MS` 5 s, 8.5 s for the selected/followed resident, 0.8 s fade);
+  a newer line waits `BUBBLE_MIN_READ_MS` before replacing one mid-sentence. The server's `expires_tick` is untouched.
+- Audio is synthesized in `lib/soundEngine.ts` (Web Audio, no files, no deps). Cues are fire-and-forget from
+  `useSoundCues` or user actions, throttled there, unlocked by a user gesture, and the mute choice persists.
 - Animations use transform/opacity only and must be listed in the `prefers-reduced-motion` block.
 - Charts use one series per chart (no dual axes) and the per-theme `SERIES` in `EconomyChart.tsx`
   (validated: dark on `#14110f`, light on `#ffffff`, all checks PASS). The trust graph uses the

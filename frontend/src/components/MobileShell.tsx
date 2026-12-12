@@ -9,6 +9,7 @@ import { SCENARIOS, SPEEDS } from "./HudBar";
 import ScenarioToast from "./ScenarioToast";
 import StoryToasts from "./StoryToasts";
 import TelemetryPopover from "./TelemetryPopover";
+import SoundToggle from "./SoundToggle";
 import ThemeToggle from "./ThemeToggle";
 import TimelineScrubber from "./TimelineScrubber";
 import TownCanvas from "./TownCanvas";
@@ -57,6 +58,8 @@ interface Props {
   tension: number;
   /** The welcome overlay (shared with desktop). */
   overlay: ReactNode;
+  /** A speech bubble appeared on the map (voice blips). */
+  onBubble?: (agentId: string, text: string) => void;
 }
 
 const TABS: { id: MobileTab; label: string }[] = [
@@ -118,6 +121,7 @@ export default function MobileShell(p: Props) {
             frozen={!!past}
             xray={p.xrayOn && !past ? p.xray : null}
             followId={p.following && !past ? selectedId : null}
+            onBubble={p.onBubble}
           />
         )}
 
@@ -464,6 +468,7 @@ function MobileHud({
       ) : (
         <span className="ml-auto truncate text-xs text-ink-3">{status === "offline" ? "Backend offline" : "Connecting…"}</span>
       )}
+      <SoundToggle className="h-8 w-8" />
       <button className={`${btn} w-8 text-base font-black`} onClick={onMenu} aria-expanded={menuOpen} aria-haspopup="menu" aria-label="More actions">
         ⋯
       </button>

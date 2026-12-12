@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import TelemetryPopover from "./TelemetryPopover";
+import SoundToggle from "./SoundToggle";
 import ThemeToggle from "./ThemeToggle";
 import { usePolling } from "@/hooks/usePolling";
 import type { ConnectionState } from "@/hooks/useWorldStream";
@@ -244,12 +245,14 @@ export default function HudBar({ world, status, onScenario, scenarioRunning }: H
               </button>
             </div>
             <SnapshotButton />
+            <SoundToggle />
             <ThemeToggle />
           </div>
         </>
       ) : (
         <div className="ml-auto flex items-center gap-3 text-sm text-ink-3">
           {status === "offline" ? "Backend offline — start it with `uv run uvicorn app.main:app`" : "Connecting…"}
+          <SoundToggle />
           <ThemeToggle />
         </div>
       )}

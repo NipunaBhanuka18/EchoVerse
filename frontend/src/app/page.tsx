@@ -17,11 +17,13 @@ import { useGazette } from "@/hooks/useGazette";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { usePolling } from "@/hooks/usePolling";
 import { useScenario } from "@/hooks/useScenario";
+import { useSoundCues } from "@/hooks/useSoundCues";
 import { useStory } from "@/hooks/useStory";
 import { useTheme } from "@/hooks/useTheme";
 import { useTimeTravel } from "@/hooks/useTimeTravel";
 import { useWorldStream } from "@/hooks/useWorldStream";
 import { api, errorDetail } from "@/lib/api";
+import { coinShower, uiClick, whisperWhoosh } from "@/lib/soundEngine";
 import { fmtClock } from "@/lib/theme";
 import type { NudgeAction, TownMap } from "@/lib/types";
 
@@ -53,15 +55,23 @@ export default function Home() {
     if (id) setTab("inspector");
     else setFollow(false);
   }, []);
+  // Visitor-initiated selection (map, lists, graph) gets a soft click; scenario choreography stays silent.
+  const pick = useCallback(
+    (id: string | null) => {
+      if (id) uiClick();
+      select(id);
+    },
+    [select],
+  );
   // Spectator mode: Prev / Next cycle through residents (and keep following if locked).
   const ids = useMemo(() => (live?.agents ?? []).map((a) => a.id).sort(), [live?.agents]);
   const step = useCallback(
     (dir: -1 | 1) => {
       if (!ids.length) return;
       const i = selectedId ? ids.indexOf(selectedId) : -1;
-      select(ids[(i + dir + ids.length) % ids.length]);
+      pick(ids[(i + dir + ids.length) % ids.length]);
     },
-    [ids, selectedId, select],
+    [ids, selectedId, pick],
   );
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -119,8 +129,13 @@ export default function Home() {
   const [inspectorRefresh, setInspectorRefresh] = useState(0);
   const nudge = useCallback(
     async (id: string, action: NudgeAction) => {
+      uiClick();
       try {
         const ack = await api.nudge(id, action);
+        if (ack.applied) {
+          if (action === "stimulus") coinShower();
+          else if (action === "rumor") whisperWhoosh();
+        }
         // Show the re-decided intention / new wallet at once, then re-fetch the full detail.
         patchAgent(ack.agent);
         setInspectorRefresh((n) => n + 1);
@@ -134,6 +149,11 @@ export default function Home() {
   );
 
   const gazette = useGazette(live);
+  const { onBubble } = useSoundCues(past ? null : live, {
+    residentId,
+    focusId: selectedId,
+    headline: past ? null : gazette.headline,
+  });
   // Gazette "Inspect": spotlight the story's resident (or open the panel the story is about).
   const inspectHeadline = useCallback(() => {
     const h = gazette.headline;
@@ -168,7 +188,7 @@ export default function Home() {
         theme={theme}
         selected={selected}
         selectedId={selectedId}
-        onSelect={select}
+        onSelect={pick}
         following={follow}
         setFollow={setFollow}
         xrayOn={xrayOn}
@@ -184,6 +204,7 @@ export default function Home() {
         residentId={residentId}
         tension={tension}
         overlay={overlay}
+        onBubble={onBubble}
       />
     );
   }
@@ -203,7 +224,7 @@ export default function Home() {
                 motion={motion}
                 effects={effects}
                 selectedId={selectedId}
-                onSelect={select}
+                onSelect={pick}
                 paused={world.paused}
                 hour={world.clock.hour + world.clock.minute / 60}
                 theme={theme}
@@ -211,6 +232,7 @@ export default function Home() {
                 frozen={!!past}
                 xray={xrayOn && !past ? xray.data : null}
                 followId={follow && !past ? selectedId : null}
+                onBubble={onBubble}
               />
             )}
             {gazette.headline && !past && (
@@ -289,7 +311,7 @@ export default function Home() {
             tab={tab}
             setTab={setTab}
             selected={selected}
-            onSelect={select}
+            onSelect={pick}
             historyTick={past ? travel.previewTick : null}
             following={follow && !!selectedId}
             onFollow={() => setFollow((f) => !f)}

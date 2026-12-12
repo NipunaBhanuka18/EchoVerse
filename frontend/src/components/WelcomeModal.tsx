@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { api } from "@/lib/api";
+import { unlock as unlockAudio, uiClick } from "@/lib/soundEngine";
 import { ROLE_COLOR, ROLE_GLYPH } from "@/lib/theme";
 import type { AgentRole } from "@/lib/types";
 
@@ -91,6 +92,9 @@ export default function WelcomeModal({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (phase !== "form") return;
+    // The click is the user gesture browsers need before any sound can play.
+    unlockAudio();
+    uiClick();
     setPhase("spawning");
     setError(null);
     try {

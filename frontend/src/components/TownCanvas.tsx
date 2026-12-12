@@ -441,12 +441,34 @@ interface Props {
   xray?: XRayView | null;
   /** Spectator mode: camera zooms and tracks this resident under a spotlight. */
   followId?: string | null;
+  /** A new line appeared on screen (drives voice blips); not called for the frozen past. */
+  onBubble?: (agentId: string, text: string) => void;
 }
 
 const FOLLOW_ZOOM = 1.75;
 
+// Speech bubbles linger client-side so visitors can read them (the server's own
+// expiry only decides when a line is *gone*, never cuts it short on screen).
+/** Minimum time a line stays up, from when it first appears. */
+const BUBBLE_TTL_MS = 5000;
+/** The selected / followed resident's line stays readable longer. */
+const BUBBLE_FOCUS_TTL_MS = 8500;
+/** Fade-out over the final stretch. */
+const BUBBLE_FADE_MS = 800;
+/** A newer line waits until the current one has been up this long (no mid-sentence swaps). */
+const BUBBLE_MIN_READ_MS = 2200;
+
+interface ShownBubble {
+  text: string;
+  born: number;
+  /** When the server stopped listing `text` (Infinity while it still does). */
+  goneAt: number;
+  /** A newer line queued behind the current one. */
+  pending: string | null;
+}
+
 export default function TownCanvas({
-  map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme, boycotted, frozen = false, xray = null, followId = null,
+  map, agents, bubbles, motion, effects, selectedId, onSelect, paused, hour, theme, boycotted, frozen = false, xray = null, followId = null, onBubble,
 }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -458,8 +480,10 @@ export default function TownCanvas({
   const [hoverId, setHoverId] = useState<string | null>(null);
 
   // Latest props for the rAF loop without restarting it.
-  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId });
-  live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId };
+  const live = useRef({ agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId, onBubble });
+  live.current = { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId, onBubble };
+  // Survives resizes / theme swaps, so a redraw never re-pops (or re-voices) a line.
+  const shownRef = useRef(new Map<string, ShownBubble>());
   // Camera (world px centre + zoom); shared with hit-testing.
   const cam = useRef({ x: 0, y: 0, z: 1 });
   const drawn = useRef(new Map<string, { x: number; y: number }>());
@@ -491,7 +515,7 @@ export default function TownCanvas({
     const scene = analyse(map);
     const base = renderStatic(map, scene, tile, dpr, pal);
     const particles: Particle[] = [];
-    const bubbleBorn = new Map<string, { text: string; born: number }>();
+    const shown = shownRef.current;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let xrayKey = "";
     let xrayBorn = 0;
@@ -500,7 +524,7 @@ export default function TownCanvas({
     if (cam.current.x === 0) cam.current = { x: W / 2, y: H / 2, z: 1 };
 
     const frame = (now: number) => {
-      const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId } = live.current;
+      const { agents, bubbles, selectedId, hoverId, paused, hour, boycotted, frozen, xray, followId, onBubble } = live.current;
       const m = motion.current;
       const alpha = paused ? 1 : Math.min(1, (now - m.at) / Math.max(16, m.interval));
 
@@ -922,21 +946,52 @@ export default function TownCanvas({
       }
       g.globalAlpha = 1;
 
-      // ── Speech bubbles (spring-in, gentle float, no overlaps) ──
-      const live_ids = new Set(bubbles.map((b) => b.agent_id));
-      for (const id of bubbleBorn.keys()) if (!live_ids.has(id)) bubbleBorn.delete(id);
+      // ── Speech bubbles (spring-in, gentle float, linger + fade, no overlaps) ──
+      const listed = new Map(bubbles.map((b) => [b.agent_id, b.text]));
+      const announce = (id: string, text: string) => {
+        if (!frozen) onBubble?.(id, text);
+      };
+      for (const [id, text] of listed) {
+        const sb = shown.get(id);
+        if (!sb) {
+          shown.set(id, { text, born: now, goneAt: Infinity, pending: null });
+          announce(id, text);
+        } else if (sb.text === text) {
+          sb.goneAt = Infinity;
+        } else if (sb.pending !== text) {
+          sb.pending = text;
+        }
+      }
+      const visible: { agent_id: string; text: string; born: number; alpha: number }[] = [];
+      for (const [id, sb] of shown) {
+        const stillListed = listed.get(id) === sb.text;
+        if (!stillListed && sb.goneAt === Infinity) sb.goneAt = now;
+        if (sb.pending && now - sb.born >= BUBBLE_MIN_READ_MS) {
+          sb.text = sb.pending;
+          sb.pending = null;
+          sb.born = now;
+          sb.goneAt = listed.get(id) === sb.text ? Infinity : now;
+          announce(id, sb.text);
+        }
+        const ttl = id === selectedId || id === followId ? BUBBLE_FOCUS_TTL_MS : BUBBLE_TTL_MS;
+        const end = Math.max(sb.born + ttl, sb.goneAt + BUBBLE_FADE_MS);
+        if (now >= end) {
+          // Expired: forget it once the server drops it too (kept hidden until then, so it can't re-pop).
+          if (!sb.pending && listed.get(id) !== sb.text) shown.delete(id);
+          continue;
+        }
+        visible.push({ agent_id: id, text: sb.text, born: sb.born, alpha: Math.min(1, (end - now) / BUBBLE_FADE_MS) });
+      }
       g.font = `600 11.5px ui-sans-serif, system-ui`;
       g.textAlign = "left";
       g.textBaseline = "top";
       const placed: { x: number; y: number; w: number; h: number }[] = [];
-      const layouts: { bx: number; by: number; w: number; h: number; cx: number; top: number; lines: string[]; s: number; color: string }[] = [];
-      for (const b of bubbles) {
+      const layouts: { bx: number; by: number; w: number; h: number; cx: number; top: number; lines: string[]; s: number; color: string; alpha: number }[] = [];
+      for (const b of visible) {
         const pt = pos.get(b.agent_id);
         const who = agents.find((x) => x.id === b.agent_id);
         if (!pt || !who) continue;
-        const seen = bubbleBorn.get(b.agent_id);
-        if (!seen || seen.text !== b.text) bubbleBorn.set(b.agent_id, { text: b.text, born: now });
-        const born = bubbleBorn.get(b.agent_id)!.born;
+        const born = b.born;
         // Small (phone) maps shrink bubbles with the tiles, so chatter doesn't bury the town (desktop: k = 1).
         const s = easeOutBack(Math.min(1, (now - born) / 380)) * Math.min(1, Math.max(0.7, ts / 26));
         const float = Math.sin((now + b.agent_id.charCodeAt(2) * 300) / 650) * 2;
@@ -953,7 +1008,7 @@ export default function TownCanvas({
           by = hit.y - h - 6 >= 2 ? hit.y - h - 6 : hit.y + hit.h + 6;
         }
         placed.push({ x: bx, y: by, w, h });
-        layouts.push({ bx, by, w, h, cx, top, lines, s, color: ROLE_COLOR[who.role] });
+        layouts.push({ bx, by, w, h, cx, top, lines, s, color: ROLE_COLOR[who.role], alpha: b.alpha });
       }
       // Draw: tails under bodies under text, so a long tail never crosses words.
       for (const pass of [0, 1, 2]) {
@@ -962,6 +1017,7 @@ export default function TownCanvas({
           g.translate(L.cx, L.top);
           g.scale(L.s, L.s);
           g.translate(-L.cx, -L.top);
+          g.globalAlpha = L.alpha;
           if (pass === 0) {
             const above = L.by + L.h <= L.top;
             const baseY = above ? L.by + L.h - 1 : L.by + 1;
